@@ -5,6 +5,7 @@ using System.Net.WebSockets;
 using System.ComponentModel;
 using System.IO.Pipes;
 using System.Security.Cryptography;
+using System.Text;
 using AstroLan.Core;
 using AstroLan.Daemon;
 using AstroLan.Signaling;
@@ -143,7 +144,7 @@ try
 
     SignalingMessage joined = await signaling.ConnectAsync(
         options.SignalingUri, options.NetworkId, options.PeerId, joinToken,
-        Convert.ToBase64String(identity.PublicKey.Span), avatarBase64, shutdown.Token);
+        Convert.ToBase64String(identity.PublicKey.Span), avatarBase64, options.Nickname, shutdown.Token);
 
     var ipv4Hub = new UdpPeerHub(ipv4Socket);
     var ipv6Hub = new UdpPeerHub(ipv6Socket);
@@ -171,7 +172,7 @@ try
     foreach (PeerSnapshot peer in joined.Peers ?? [])
     {
         PrintPeerIdentity(peer.PeerId, peer.IdentityPublicKey, trustStore);
-        PrintPeerAvatar(peer.PeerId, peer.Avatar);
+        PrintPeerProfile(peer.PeerId, peer.Nickname, peer.Avatar);
         peerCoordinator.UpdatePeerIdentity(peer.PeerId, peer.IdentityPublicKey);
         foreach (PeerEndpointCandidate candidate in peer.Candidates)
             peerCoordinator.UpdateCandidate(peer.PeerId, candidate);
@@ -196,7 +197,7 @@ try
         {
             case "peer-joined":
                 Console.WriteLine($"Peer {message.PeerId} joined.");
-                PrintPeerAvatar(message.PeerId, message.Avatar);
+                PrintPeerProfile(message.PeerId, message.Nickname, message.Avatar);
                 if (message.IdentityPublicKey is not null)
                 {
                     PrintPeerIdentity(message.PeerId, message.IdentityPublicKey, trustStore);
@@ -367,13 +368,16 @@ static void PrintPeerIdentity(ulong peerId, string encodedPublicKey, PeerTrustSt
     }
 }
 
-static void PrintPeerAvatar(ulong peerId, string? encodedAvatar) =>
-    Console.WriteLine($"Peer avatar: {peerId}={encodedAvatar ?? string.Empty}");
+static void PrintPeerProfile(ulong peerId, string? nickname, string? encodedAvatar)
+{
+    string encodedNickname = Convert.ToBase64String(Encoding.UTF8.GetBytes(nickname ?? $"Peer {peerId}"));
+    Console.WriteLine($"Peer profile: {peerId}|{encodedNickname}|{encodedAvatar ?? string.Empty}");
+}
 
 static void PrintUsage()
 {
     Console.WriteLine("AstroLan.Daemon - signaling and UDP candidate diagnostic host");
-    Console.WriteLine("Usage: AstroLan.Daemon --signal <ws[s]://host/signal> --network <id> --peer-id <number> [--identity <file>] [--trust-store <file>] [--trust-peer <id>=<sha256>] [--tun-ip <ipv4/prefix> --peer-ip <id>=<ipv4> ...] [--discovery-port <udp-port> ...] [--stun <host-or-ip:port> ...] [--control-pipe <name>]");
+    Console.WriteLine("Usage: AstroLan.Daemon --signal <ws[s]://host/signal> --network <id> --peer-id <number> [--nickname <name>] [--identity <file>] [--trust-store <file>] [--trust-peer <id>=<sha256>] [--tun-ip <ipv4/prefix> --peer-ip <id>=<ipv4> ...] [--discovery-port <udp-port> ...] [--stun <host-or-ip:port> ...] [--control-pipe <name>]");
     Console.WriteLine("Set ASTROLAN_SIGNALING_TOKEN in the environment. STUN accepts DNS names or numeric IP endpoints.");
     Console.WriteLine("--tun-ip activates Wintun and requires Administrator rights. Configure a --peer-ip mapping for each remote peer.");
 }
@@ -409,7 +413,7 @@ sealed record Arguments(Uri SignalingUri, string NetworkId, ulong PeerId, StunSe
     string? IdentityPath, string? TrustStorePath, PeerFingerprintPin[] TrustedPeers,
     IPAddress? LocalVirtualAddress, int VirtualPrefixLength,
     Dictionary<ulong, IPAddress> VirtualPeerAddresses, ushort[] DiscoveryUdpPorts, string? ControlPipeName,
-    string? AvatarFilePath)
+    string? AvatarFilePath, string Nickname)
 {
     public static bool TryParse(string[] args, out Arguments? result, out string? error)
     {
@@ -428,6 +432,7 @@ sealed record Arguments(Uri SignalingUri, string NetworkId, ulong PeerId, StunSe
         int virtualPrefixLength = 24;
         string? controlPipeName = null;
         string? avatarFilePath = null;
+        string nickname = "Player";
 
         for (int index = 0; index < args.Length; index++)
         {
@@ -525,6 +530,9 @@ sealed record Arguments(Uri SignalingUri, string NetworkId, ulong PeerId, StunSe
                     }
                     avatarFilePath = value;
                     break;
+                case "--nickname":
+                    nickname = value.Trim();
+                    break;
                 case "--peer-id":
                     if (!ulong.TryParse(value, out peerId) || peerId == 0)
                     {
@@ -575,6 +583,11 @@ sealed record Arguments(Uri SignalingUri, string NetworkId, ulong PeerId, StunSe
             error = "--peer-id is required.";
             return false;
         }
+        if (string.IsNullOrWhiteSpace(nickname) || nickname.Length > 24 || nickname.Any(char.IsControl))
+        {
+            error = "--nickname must contain 1-24 characters and cannot contain control characters.";
+            return false;
+        }
 
         if (virtualPeerAddresses.Count > 0 && localVirtualAddress is null)
         {
@@ -603,7 +616,7 @@ sealed record Arguments(Uri SignalingUri, string NetworkId, ulong PeerId, StunSe
         }
 
         result = new Arguments(uri, network, peerId, stunServers.ToArray(), identityPath, trustStorePath,
-            trustedPeers.ToArray(), localVirtualAddress, virtualPrefixLength, virtualPeerAddresses, discoveryUdpPorts.ToArray(), controlPipeName, avatarFilePath);
+            trustedPeers.ToArray(), localVirtualAddress, virtualPrefixLength, virtualPeerAddresses, discoveryUdpPorts.ToArray(), controlPipeName, avatarFilePath, nickname);
         return true;
     }
 }

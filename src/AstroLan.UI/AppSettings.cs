@@ -12,6 +12,7 @@ internal sealed class AppSettings
 
     public string SignalingAddress { get; set; } = "ws://localhost:5080/signal";
     public ulong PeerId { get; set; }
+    public string Nickname { get; set; } = "Player";
     public string? AvatarPngBase64 { get; set; }
 
     public static AppSettings Load()
@@ -23,7 +24,11 @@ internal sealed class AppSettings
             {
                 AppSettings? settings = JsonSerializer.Deserialize<AppSettings>(File.ReadAllText(path), JsonOptions);
                 if (settings is not null && IsValidSignalingAddress(settings.SignalingAddress) && settings.PeerId != 0)
+                {
+                    if (!IsValidNickname(settings.Nickname))
+                        settings.Nickname = "Player";
                     return settings;
+                }
             }
         }
         catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or JsonException)
@@ -42,6 +47,8 @@ internal sealed class AppSettings
             throw new InvalidOperationException("Signaling address must use ws:// or wss://.");
         if (PeerId == 0)
             throw new InvalidOperationException("Peer ID cannot be zero.");
+        if (!IsValidNickname(Nickname))
+            throw new InvalidOperationException("Nickname must contain 1-24 characters and cannot contain control characters.");
 
         string path = GetPath();
         Directory.CreateDirectory(Path.GetDirectoryName(path)!);
@@ -73,6 +80,9 @@ internal sealed class AppSettings
     public static bool IsValidSignalingAddress(string? value) =>
         Uri.TryCreate(value, UriKind.Absolute, out Uri? uri) && uri.Scheme is "ws" or "wss" &&
         !string.IsNullOrWhiteSpace(uri.Host);
+
+    public static bool IsValidNickname(string? value) =>
+        !string.IsNullOrWhiteSpace(value) && value.Length <= 24 && !value.Any(char.IsControl);
 
     private static ulong CreatePeerId()
     {

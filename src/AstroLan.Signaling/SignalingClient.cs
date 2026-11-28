@@ -22,6 +22,7 @@ public sealed class SignalingClient : IAsyncDisposable
         string joinToken,
         string identityPublicKey,
         string? avatarBase64 = null,
+        string? nickname = null,
         CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(signalingUri);
@@ -42,7 +43,8 @@ public sealed class SignalingClient : IAsyncDisposable
             PeerId = peerId,
             Token = joinToken,
             IdentityPublicKey = identityPublicKey,
-            Avatar = avatarBase64
+            Avatar = avatarBase64,
+            Nickname = nickname
         }, cancellationToken).ConfigureAwait(false);
 
         SignalingMessage? response = await ReceiveAsync(cancellationToken).ConfigureAwait(false);

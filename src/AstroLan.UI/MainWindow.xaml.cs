@@ -34,6 +34,7 @@ public partial class MainWindow : Window
         InitializeComponent();
         DarkWindowChrome.Apply(this);
         ParticipantList.ItemsSource = _participants;
+        OwnNicknameText.Text = _settings.Nickname;
         SetOwnAvatar(_settings.AvatarPngBase64);
         RoomLoginBox.TextChanged += RoomContext_Changed;
         RoomPasswordBox.PasswordChanged += RoomContext_Changed;
@@ -43,6 +44,8 @@ public partial class MainWindow : Window
     {
         if (_applyingRoomGrant || _daemonProcess is { HasExited: false })
             return;
+        CreatedRoomCredentialsPanel.Visibility = Visibility.Collapsed;
+        CreatedRoomPasswordBox.Clear();
         _roomGrant = null;
         StartButton.IsEnabled = false;
         StatusText.Text = "Offline";
@@ -60,8 +63,10 @@ public partial class MainWindow : Window
 
         bool serverChanged = !string.Equals(_settings.SignalingAddress, window.SignalingAddress, StringComparison.OrdinalIgnoreCase);
         _settings.SignalingAddress = window.SignalingAddress;
+        _settings.Nickname = window.Nickname;
         _settings.AvatarPngBase64 = window.AvatarPngBase64;
         _settings.Save();
+        OwnNicknameText.Text = _settings.Nickname;
         SetOwnAvatar(_settings.AvatarPngBase64);
         if (serverChanged)
         {
@@ -84,6 +89,9 @@ public partial class MainWindow : Window
         {
             Uri endpoint = BuildRoomApiUri(create ? "/rooms/create" : "/rooms/join");
             var request = new RoomCredentialRequest(RoomLoginBox.Text.Trim(), RoomPasswordBox.Password);
+            if (request.Password.Length < 4)
+                throw new InvalidOperationException("Room password must contain at least 4 characters.");
+
             using HttpResponseMessage response = await RoomHttpClient.PostAsJsonAsync(endpoint, request);
             if (!response.IsSuccessStatusCode)
             {
@@ -102,6 +110,9 @@ public partial class MainWindow : Window
             {
                 _roomGrant = grant;
                 RoomPasswordBox.Clear();
+                CreatedRoomCredentialsPanel.Visibility = create ? Visibility.Visible : Visibility.Collapsed;
+                CreatedRoomLoginBox.Text = create ? request.Login : string.Empty;
+                CreatedRoomPasswordBox.Text = create ? request.Password : string.Empty;
             }
             finally
             {
@@ -117,6 +128,26 @@ public partial class MainWindow : Window
         {
             AppendLog($"Room request failed: {exception.Message}", isError: true);
             await ShowErrorAsync(exception.Message);
+        }
+    }
+
+    private void CopyRoomLoginButton_Click(object sender, RoutedEventArgs eventArgs) => CopyRoomCredential(CreatedRoomLoginBox.Text, "Room login");
+
+    private void CopyRoomPasswordButton_Click(object sender, RoutedEventArgs eventArgs) => CopyRoomCredential(CreatedRoomPasswordBox.Text, "Room password");
+
+    private void CopyRoomCredential(string value, string description)
+    {
+        if (string.IsNullOrEmpty(value))
+            return;
+
+        try
+        {
+            Clipboard.SetText(value);
+            AppendLog($"{description} copied to clipboard.");
+        }
+        catch (System.Runtime.InteropServices.ExternalException exception)
+        {
+            AppendLog($"Could not copy {description.ToLowerInvariant()}: {exception.Message}", isError: true);
         }
     }
 
@@ -153,7 +184,7 @@ public partial class MainWindow : Window
             var process = new Process { StartInfo = startInfo, EnableRaisingEvents = true };
             process.OutputDataReceived += (_, args) =>
             {
-                if (!TryHandlePeerAvatar(args.Data) && !TryHandlePeerLeft(args.Data))
+                if (!TryHandlePeerProfile(args.Data) && !TryHandlePeerAvatar(args.Data) && !TryHandlePeerLeft(args.Data))
                     AppendLog(args.Data);
             };
             process.ErrorDataReceived += (_, args) => AppendLog(args.Data, isError: true);
@@ -163,7 +194,7 @@ public partial class MainWindow : Window
 
             _daemonProcess = process;
             _participants.Clear();
-            AddOrReplaceParticipant(_settings.PeerId, CreateAvatarSource(_settings.AvatarPngBase64));
+            AddOrReplaceParticipant(_settings.PeerId, _settings.Nickname, CreateAvatarSource(_settings.AvatarPngBase64));
             process.BeginOutputReadLine();
             process.BeginErrorReadLine();
             SetRunning(true, "Starting");
@@ -203,6 +234,7 @@ public partial class MainWindow : Window
         Add(startInfo, "--signal", signal);
         Add(startInfo, "--network", _roomGrant.NetworkId);
         Add(startInfo, "--peer-id", _settings.PeerId.ToString(CultureInfo.InvariantCulture));
+        Add(startInfo, "--nickname", _settings.Nickname);
         startInfo.Environment["ASTROLAN_SIGNALING_TOKEN"] = _roomGrant.JoinToken;
 
         foreach (string line in Lines(TrustedPeersBox.Text))
@@ -350,7 +382,33 @@ public partial class MainWindow : Window
             return true;
 
         BitmapSource? avatar = CreateAvatarSource(value[(separator + 1)..]);
-        Dispatcher.BeginInvoke(new Action(() => AddOrReplaceParticipant(peerId, avatar)));
+        Dispatcher.BeginInvoke(new Action(() => AddOrReplaceParticipant(peerId, $"Peer {peerId}", avatar)));
+        return true;
+    }
+
+    private bool TryHandlePeerProfile(string? line)
+    {
+        const string prefix = "Peer profile: ";
+        if (line is null || !line.StartsWith(prefix, StringComparison.Ordinal))
+            return false;
+
+        string[] parts = line[prefix.Length..].Split('|', 3);
+        if (parts.Length != 3 || !ulong.TryParse(parts[0], NumberStyles.None,
+                CultureInfo.InvariantCulture, out ulong peerId) || peerId == 0)
+            return true;
+
+        try
+        {
+            string nickname = Encoding.UTF8.GetString(Convert.FromBase64String(parts[1]));
+            if (!AppSettings.IsValidNickname(nickname))
+                nickname = $"Peer {peerId}";
+            BitmapSource? avatar = CreateAvatarSource(parts[2]);
+            Dispatcher.BeginInvoke(new Action(() => AddOrReplaceParticipant(peerId, nickname, avatar)));
+        }
+        catch (FormatException)
+        {
+            AppendLog($"Peer {peerId} sent an invalid profile update.", isError: true);
+        }
         return true;
     }
 
@@ -373,12 +431,12 @@ public partial class MainWindow : Window
         return true;
     }
 
-    private void AddOrReplaceParticipant(ulong peerId, BitmapSource? avatar)
+    private void AddOrReplaceParticipant(ulong peerId, string nickname, BitmapSource? avatar)
     {
         PeerAvatarEntry? existing = _participants.FirstOrDefault(item => item.PeerId == peerId);
         if (existing is not null)
             _participants.Remove(existing);
-        _participants.Add(new PeerAvatarEntry(peerId, avatar));
+        _participants.Add(new PeerAvatarEntry(peerId, nickname, avatar));
         UpdateParticipantCount();
     }
 
@@ -532,9 +590,9 @@ public partial class MainWindow : Window
     private sealed record RoomCredentialRequest(string Login, string Password);
     private sealed record RoomGrant(string NetworkId, string JoinToken);
     private sealed record RoomApiError(string? Error);
-    private sealed record PeerAvatarEntry(ulong PeerId, BitmapSource? Avatar)
+    private sealed record PeerAvatarEntry(ulong PeerId, string Nickname, BitmapSource? Avatar)
     {
-        public string Label => PeerId == 0 ? "Peer" : PeerId.ToString(CultureInfo.InvariantCulture);
-        public string Initial => PeerId.ToString(CultureInfo.InvariantCulture)[0].ToString();
+        public string Label => Nickname;
+        public string Initial => Nickname.Length == 0 ? "?" : Nickname[..1].ToUpperInvariant();
     }
 }

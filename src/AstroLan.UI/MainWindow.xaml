@@ -53,6 +53,7 @@
                 <StackPanel VerticalAlignment="Center">
                     <TextBlock Text="ASTRO LAN" FontSize="22" FontWeight="Bold" />
                     <TextBlock Text="Your private gaming network" Foreground="{StaticResource MutedText}" FontSize="12" Margin="0,2,0,0" />
+                    <TextBlock x:Name="OwnNicknameText" Text="Player" Foreground="#AFC1FF" FontSize="11" Margin="0,2,0,0" />
                 </StackPanel>
             </StackPanel>
             <StackPanel HorizontalAlignment="Right" VerticalAlignment="Center" Orientation="Horizontal">
@@ -106,13 +107,32 @@
                             <TextBlock Text="Use your room login and password." Foreground="{StaticResource MutedText}" FontSize="11" Margin="0,0,0,13" />
                             <TextBlock Text="Room login" Foreground="{StaticResource MutedText}" FontSize="11" Margin="0,0,0,5" />
                             <TextBox x:Name="RoomLoginBox" />
-                            <TextBlock Text="Room password · 12 characters minimum" Foreground="{StaticResource MutedText}" FontSize="11" Margin="0,11,0,5" />
+                            <TextBlock Text="Room password · 4 characters minimum" Foreground="{StaticResource MutedText}" FontSize="11" Margin="0,11,0,5" />
                             <PasswordBox x:Name="RoomPasswordBox" />
                             <Grid Margin="0,12,0,0">
                                 <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="10" /><ColumnDefinition Width="*" /></Grid.ColumnDefinitions>
                                 <Button x:Name="JoinRoomButton" Grid.Column="0" Content="Join room" Click="JoinRoomButton_Click" />
                                 <Button x:Name="CreateRoomButton" Grid.Column="2" Content="Create room" Click="CreateRoomButton_Click" Background="#273650" />
                             </Grid>
+                            <Border x:Name="CreatedRoomCredentialsPanel" Visibility="Collapsed" Background="#0C1424"
+                                    BorderBrush="#26344D" BorderThickness="1" CornerRadius="10" Padding="10" Margin="0,12,0,0">
+                                <StackPanel>
+                                    <TextBlock Text="Room created — share these credentials" FontSize="11" FontWeight="SemiBold"
+                                               TextWrapping="Wrap" Margin="0,0,0,8" />
+                                    <TextBlock Text="Room login" Foreground="{StaticResource MutedText}" FontSize="10" Margin="0,0,0,4" />
+                                    <Grid>
+                                        <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="8" /><ColumnDefinition Width="62" /></Grid.ColumnDefinitions>
+                                        <TextBox x:Name="CreatedRoomLoginBox" Grid.Column="0" IsReadOnly="True" />
+                                        <Button Grid.Column="2" Content="Copy" Click="CopyRoomLoginButton_Click" Padding="8,7" />
+                                    </Grid>
+                                    <TextBlock Text="Room password" Foreground="{StaticResource MutedText}" FontSize="10" Margin="0,8,0,4" />
+                                    <Grid>
+                                        <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="8" /><ColumnDefinition Width="62" /></Grid.ColumnDefinitions>
+                                        <TextBox x:Name="CreatedRoomPasswordBox" Grid.Column="0" IsReadOnly="True" />
+                                        <Button Grid.Column="2" Content="Copy" Click="CopyRoomPasswordButton_Click" Padding="8,7" />
+                                    </Grid>
+                                </StackPanel>
+                            </Border>
                         </StackPanel>
                     </Border>
 

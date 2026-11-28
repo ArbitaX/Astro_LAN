@@ -108,6 +108,7 @@ async Task HandleWebSocketAsync(HttpContext context)
             { Token: var token, NetworkId: var networkId } when !IsValidToken(token, networkId) => "Signaling token does not match the server configuration or room.",
             { IdentityPublicKey: var publicKey } when !IsValidIdentityPublicKey(publicKey) => "Peer identity public key is invalid.",
             { Avatar: var avatar } when !IsValidAvatar(avatar) => "Avatar must be valid base64 PNG data no larger than 64 KiB.",
+            { Nickname: var nickname } when !IsValidNickname(nickname) => "Nickname must contain 1-24 characters and cannot contain control characters.",
             _ => null
         };
         if (join is null || joinError is not null)
@@ -118,7 +119,7 @@ async Task HandleWebSocketAsync(HttpContext context)
         }
 
         room = rooms.GetOrAdd(join.NetworkId!, static _ => new NetworkRoom());
-        connection = new PeerConnection(join.PeerId, socket, join.IdentityPublicKey!, join.Avatar);
+        connection = new PeerConnection(join.PeerId, socket, join.IdentityPublicKey!, join.Avatar, join.Nickname ?? $"Peer {join.PeerId}");
         if (!room.TryJoin(connection, out PeerSnapshot[] existingPeers))
         {
             await SendMessageAsync(socket, new SignalingMessage { Type = "error", Error = "Peer is already connected or the network is full." }, context.RequestAborted);
@@ -139,7 +140,8 @@ async Task HandleWebSocketAsync(HttpContext context)
                 Type = "peer-joined",
                 PeerId = connection.PeerId,
                 IdentityPublicKey = connection.IdentityPublicKey,
-                Avatar = connection.Avatar
+                Avatar = connection.Avatar,
+                Nickname = connection.Nickname
             },
             exceptPeerId: connection.PeerId,
             context.RequestAborted);
@@ -277,6 +279,9 @@ static bool IsValidAvatar(string? avatar)
     }
 }
 
+static bool IsValidNickname(string? nickname) =>
+    nickname is null || (nickname.Length is > 0 and <= 24 && !nickname.Any(char.IsControl));
+
 static bool IsValidCandidate(PeerEndpointCandidate? candidate)
 {
     if (candidate is null || candidate.Port is < 1 or > ushort.MaxValue ||
@@ -362,7 +367,7 @@ static async Task CloseAsync(WebSocket socket, WebSocketCloseStatus status, stri
     catch (WebSocketException) { }
 }
 
-sealed class PeerConnection(ulong peerId, WebSocket socket, string identityPublicKey, string? avatar)
+sealed class PeerConnection(ulong peerId, WebSocket socket, string identityPublicKey, string? avatar, string nickname)
 {
     private readonly SemaphoreSlim _sendGate = new(1, 1);
     private readonly List<PeerEndpointCandidate> _candidates = [];
@@ -371,11 +376,12 @@ sealed class PeerConnection(ulong peerId, WebSocket socket, string identityPubli
     public WebSocket Socket { get; } = socket;
     public string IdentityPublicKey { get; } = identityPublicKey;
     public string? Avatar { get; } = avatar;
+    public string Nickname { get; } = nickname;
 
     public PeerSnapshot Snapshot()
     {
         lock (_candidates)
-            return new PeerSnapshot(PeerId, _candidates.ToArray(), IdentityPublicKey, Avatar);
+            return new PeerSnapshot(PeerId, _candidates.ToArray(), IdentityPublicKey, Avatar, Nickname);
     }
 
     public void SetCandidate(PeerEndpointCandidate candidate)

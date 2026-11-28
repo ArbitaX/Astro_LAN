@@ -13,6 +13,7 @@ public partial class SettingsWindow : Window
         InitializeComponent();
         DarkWindowChrome.Apply(this);
         SignalingAddressBox.Text = settings.SignalingAddress;
+        NicknameBox.Text = settings.Nickname;
         PeerIdBox.Text = settings.PeerId.ToString(CultureInfo.InvariantCulture);
         NetworkIdBox.Text = networkId ?? "Join or create a room to assign one.";
         AvatarPngBase64 = settings.AvatarPngBase64;
@@ -20,6 +21,7 @@ public partial class SettingsWindow : Window
     }
 
     public string SignalingAddress => SignalingAddressBox.Text.Trim();
+    public string Nickname => NicknameBox.Text.Trim();
     public string? AvatarPngBase64 { get; private set; }
 
     private void ClearAvatarButton_Click(object sender, RoutedEventArgs eventArgs)
@@ -82,6 +84,13 @@ public partial class SettingsWindow : Window
         {
             MessageBox.Show(this, "Enter a valid ws:// or wss:// signaling address.", "Astro LAN settings",
                 MessageBoxButton.OK, MessageBoxImage.Warning);
+            return;
+        }
+
+        if (!AppSettings.IsValidNickname(Nickname))
+        {
+            MessageBox.Show(this, "Nickname must contain 1-24 characters and cannot contain control characters.",
+                "Astro LAN settings", MessageBoxButton.OK, MessageBoxImage.Warning);
             return;
         }
 

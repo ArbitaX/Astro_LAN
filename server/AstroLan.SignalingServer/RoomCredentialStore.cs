@@ -176,9 +176,9 @@ public sealed class RoomCredentialStore
     private static bool ValidatePassword(string? password, out string? error)
     {
         error = null;
-        if (password is null || password.Length is < 12 or > 128)
+        if (password is null || password.Length is < 4 or > 128)
         {
-            error = "Room password must contain 12-128 characters.";
+            error = "Room password must contain 4-128 characters.";
             return false;
         }
         return true;
