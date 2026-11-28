@@ -1,0 +1,32 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <UseWPF>true</UseWPF>
+    <ApplicationIcon>Assets\astro-lan.ico</ApplicationIcon>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\AstroLan.Daemon\AstroLan.Daemon.csproj" ReferenceOutputAssembly="false" />
+    <Resource Include="Assets\astro-lan.ico" />
+    <Resource Include="Assets\astro-symbol.png" />
+  </ItemGroup>
+  <Target Name="CopyDaemonPayload" AfterTargets="Build">
+    <MSBuild Projects="$(MSBuildThisFileDirectory)..\AstroLan.Daemon\AstroLan.Daemon.csproj"
+             Targets="GetTargetPath"
+             Properties="Configuration=$(Configuration);TargetFramework=net10.0">
+      <Output TaskParameter="TargetOutputs" ItemName="DaemonTargetPath" />
+    </MSBuild>
+    <PropertyGroup>
+      <DaemonOutputDirectory>@(DaemonTargetPath->'%(RootDir)%(Directory)')</DaemonOutputDirectory>
+    </PropertyGroup>
+    <ItemGroup>
+      <DaemonPayload Include="$(DaemonOutputDirectory)*" />
+    </ItemGroup>
+    <Copy SourceFiles="@(DaemonPayload)"
+          DestinationFiles="@(DaemonPayload->'$(OutDir)daemon\%(RecursiveDir)%(Filename)%(Extension)')"
+          SkipUnchangedFiles="true" />
+  </Target>
+</Project>

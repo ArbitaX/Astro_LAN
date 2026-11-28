@@ -1,0 +1,16 @@
+**/bin/
+**/obj/
+.wintun-download/
+
+# Visual Studio build outputs
+**/x64/
+**/Debug/
+**/Release/
+
+# Visual Studio build outputs
+**/x64/
+**/Debug/
+**/Release/
+
+# Rider settings
+.idea/
