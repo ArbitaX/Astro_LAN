@@ -28,6 +28,7 @@ public sealed class PeerConnectionCoordinator : IAsyncDisposable
     private readonly CancellationToken _lifetimeToken;
     private readonly Action<ulong, ReadOnlyMemory<byte>>? _onApplicationMessage;
     private readonly bool _trustNewRoomMembers;
+    private readonly bool _autoVirtualAddresses;
     private readonly ConcurrentDictionary<ulong, PeerState> _peers = new();
 
     public PeerConnectionCoordinator(
@@ -41,7 +42,8 @@ public sealed class PeerConnectionCoordinator : IAsyncDisposable
         IReadOnlyDictionary<ulong, IPAddress>? virtualPeerAddresses = null,
         CancellationToken lifetimeToken = default,
         Action<ulong, ReadOnlyMemory<byte>>? onApplicationMessage = null,
-        bool trustNewRoomMembers = false)
+        bool trustNewRoomMembers = false,
+        bool autoVirtualAddresses = false)
     {
         if (localPeerId == 0)
             throw new ArgumentOutOfRangeException(nameof(localPeerId));
@@ -61,6 +63,29 @@ public sealed class PeerConnectionCoordinator : IAsyncDisposable
         _lifetimeToken = lifetimeToken;
         _onApplicationMessage = onApplicationMessage;
         _trustNewRoomMembers = trustNewRoomMembers;
+        _autoVirtualAddresses = autoVirtualAddresses;
+    }
+
+    /// <summary>Raised (on a worker thread) each time an encrypted session with a peer is established.</summary>
+    public event Action<ulong>? PeerConnected;
+
+    public async Task<bool> SendApplicationMessageToAsync(ulong peerId, ReadOnlyMemory<byte> message, CancellationToken cancellationToken = default)
+    {
+        if (!_peers.TryGetValue(peerId, out PeerState? state))
+            return false;
+        UdpPeerSession? session;
+        lock (state.Gate) session = state.Session;
+        if (session is null || !session.IsEstablished)
+            return false;
+        try
+        {
+            await session.SendApplicationMessageAsync(message, cancellationToken).ConfigureAwait(false);
+            return true;
+        }
+        catch (Exception exception) when (exception is ObjectDisposedException or InvalidOperationException or SocketException)
+        {
+            return false;
+        }
     }
 
     public async Task<int> SendApplicationMessageAsync(ReadOnlyMemory<byte> message, CancellationToken cancellationToken = default)
@@ -199,7 +224,9 @@ public sealed class PeerConnectionCoordinator : IAsyncDisposable
                     foreach (IPEndPoint candidate in newCandidates)
                     {
                         byte[] identityCopy = remoteIdentity.ToArray();
-                        active.Add(TryConnectCandidateWithCleanupAsync(peerId, candidate, identityCopy, raceCancellation.Token));
+                        // Attempts are not cancelled when another candidate wins (see AdoptExtraSessionsAsync),
+                        // only when the peer is removed.
+                        active.Add(TryConnectCandidateWithCleanupAsync(peerId, candidate, identityCopy, state.Lifetime.Token));
                     }
                 }
                 finally
@@ -241,27 +268,30 @@ public sealed class PeerConnectionCoordinator : IAsyncDisposable
                     continue;
 
                 token.ThrowIfCancellationRequested();
-                raceCancellation.Cancel();
-                CandidateConnection?[] remaining = await Task.WhenAll(active).ConfigureAwait(false);
+                // Each side picks its winner independently, so the two winners can be different paths
+                // (for example IPv6 one way and IPv4 the other). Let the other attempts finish and keep every
+                // session that completes: then the path the peer sends on is also open on this side.
+                Task<CandidateConnection?>[] stragglers = active.ToArray();
                 active.Clear();
-                foreach (CandidateConnection? duplicate in remaining)
-                    if (duplicate is not null)
-                        await _hubs[duplicate.Endpoint.AddressFamily].RemoveAsync(duplicate.Endpoint).ConfigureAwait(false);
+
 
                 bool addedToMesh = false;
                 if (_virtualNetwork is not null)
                 {
-                    if (!_virtualPeerAddresses.TryGetValue(peerId, out IPAddress? virtualAddress))
+                    if (!_virtualPeerAddresses.TryGetValue(peerId, out IPAddress? virtualAddress) && _autoVirtualAddresses)
+                        virtualAddress = VirtualAddressPlan.ForPeer(peerId);
+                    if (virtualAddress is null)
                     {
                         _log($"Peer {peerId} has no --peer-ip mapping; its encrypted session will not carry LAN packets.");
                     }
                     else if (!_virtualNetwork.TryAddEstablishedPeer(peerId, virtualAddress, winner.Session))
                     {
-                        _log($"Peer {peerId} could not be added to the virtual IPv4 mesh.");
+                        _log($"Peer {peerId} could not be added to the virtual IPv4 mesh (address {virtualAddress} may already be in use).");
                     }
                     else
                     {
                         addedToMesh = true;
+                        _log($"Peer {peerId} is reachable at virtual address {virtualAddress}.");
                     }
                 }
 
@@ -273,10 +303,12 @@ public sealed class PeerConnectionCoordinator : IAsyncDisposable
                     state.WorkerRunning = false;
                 }
                 keepWinner = true;
+                _ = AdoptExtraSessionsAsync(state, stragglers);
                 string stateDescription = _virtualNetwork is null
                     ? "TUN is disabled"
                     : addedToMesh ? "virtual IPv4 forwarding is active" : "no virtual route is installed";
                 _log($"Secure UDP peer session established with peer {peerId} at {winner.Endpoint}; {stateDescription}.");
+                PeerConnected?.Invoke(peerId);
                 return;
             }
         }
@@ -322,6 +354,47 @@ public sealed class PeerConnectionCoordinator : IAsyncDisposable
         }
     }
 
+    private async Task AdoptExtraSessionsAsync(PeerState state, Task<CandidateConnection?>[] attempts)
+    {
+        foreach (Task<CandidateConnection?> attempt in attempts)
+        {
+            CandidateConnection? connection;
+            try { connection = await attempt.ConfigureAwait(false); }
+            catch (Exception) { continue; }
+            if (connection is null)
+                continue;
+            bool keep;
+            lock (state.Gate)
+            {
+                keep = !state.Disposed && state.Connected && !connection.Endpoint.Equals(state.ConnectedEndpoint);
+                if (keep)
+                    state.ExtraEndpoints.Add(connection.Endpoint);
+            }
+            if (!keep && _hubs.TryGetValue(connection.Endpoint.AddressFamily, out UdpPeerHub? hub))
+            {
+                try { await hub.RemoveAsync(connection.Endpoint).ConfigureAwait(false); }
+                catch (ObjectDisposedException) { }
+            }
+        }
+    }
+
+    private async Task RemoveExtraSessionsAsync(PeerState state)
+    {
+        IPEndPoint[] extras;
+        lock (state.Gate)
+        {
+            extras = state.ExtraEndpoints.ToArray();
+            state.ExtraEndpoints.Clear();
+        }
+        foreach (IPEndPoint extra in extras)
+        {
+            if (!_hubs.TryGetValue(extra.AddressFamily, out UdpPeerHub? hub))
+                continue;
+            try { await hub.RemoveAsync(extra).ConfigureAwait(false); }
+            catch (ObjectDisposedException) { }
+        }
+    }
+
     private async Task<CandidateConnection?> TryConnectCandidateWithCleanupAsync(
         ulong peerId,
         IPEndPoint endpoint,
@@ -358,7 +431,8 @@ public sealed class PeerConnectionCoordinator : IAsyncDisposable
                 {
                     _onApplicationMessage?.Invoke(peerId, payload);
                     return ValueTask.CompletedTask;
-                });
+                },
+                () => _ = Task.Run(() => ReconnectPeerAsync(peerId, endpoint)));
             await hub.ConnectAsync(session, CandidateTimeout, cancellationToken).ConfigureAwait(false);
             if (cancellationToken.IsCancellationRequested)
             {
@@ -372,6 +446,40 @@ public sealed class PeerConnectionCoordinator : IAsyncDisposable
             if (exception is not OperationCanceledException)
                 _log($"Direct candidate {endpoint} for peer {peerId} failed: {exception.Message}");
             return null;
+        }
+    }
+
+    /// <summary>Drops a stale established session after the peer restarted its handshake, then reconnects.</summary>
+    private async Task ReconnectPeerAsync(ulong peerId, IPEndPoint endpoint)
+    {
+        if (!_peers.TryGetValue(peerId, out PeerState? state))
+            return;
+        lock (state.Gate)
+        {
+            if (state.Disposed || !state.Connected || !endpoint.Equals(state.ConnectedEndpoint))
+                return;
+            state.Connected = false;
+            state.ConnectedEndpoint = null;
+            state.Session = null;
+        }
+        _log($"Peer {peerId} restarted its handshake; reconnecting.");
+        await RemoveExtraSessionsAsync(state).ConfigureAwait(false);
+        try
+        {
+            if (_virtualNetwork is not null)
+                await _virtualNetwork.Mesh.RemovePeerAsync(peerId).ConfigureAwait(false);
+            if (_hubs.TryGetValue(endpoint.AddressFamily, out UdpPeerHub? hub))
+                await hub.RemoveAsync(endpoint).ConfigureAwait(false);
+        }
+        catch (Exception exception) when (exception is ObjectDisposedException or InvalidOperationException)
+        {
+            return;
+        }
+        lock (state.Gate)
+        {
+            if (state.Disposed)
+                return;
+            StartWorkerIfNeeded(peerId, state);
         }
     }
 
@@ -396,6 +504,7 @@ public sealed class PeerConnectionCoordinator : IAsyncDisposable
         }
         if (_virtualNetwork is not null)
             await _virtualNetwork.Mesh.RemovePeerAsync(peerId).ConfigureAwait(false);
+        await RemoveExtraSessionsAsync(state).ConfigureAwait(false);
         if (connectedEndpoint is not null && _hubs.TryGetValue(connectedEndpoint.AddressFamily, out UdpPeerHub? hub))
             await hub.RemoveAsync(connectedEndpoint).ConfigureAwait(false);
         lock (state.Gate)
@@ -464,6 +573,7 @@ public sealed class PeerConnectionCoordinator : IAsyncDisposable
         public bool Connected { get; set; }
         public bool Disposed { get; set; }
         public IPEndPoint? ConnectedEndpoint { get; set; }
+        public List<IPEndPoint> ExtraEndpoints { get; } = [];
         public UdpPeerSession? Session { get; set; }
         public CancellationTokenSource Lifetime { get; } = new();
         public Task? WorkerTask { get; set; }

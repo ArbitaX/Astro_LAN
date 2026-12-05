@@ -13,6 +13,7 @@
   <ItemGroup>
     <ProjectReference Include="..\AstroLan.Daemon\AstroLan.Daemon.csproj" ReferenceOutputAssembly="false" />
     <ProjectReference Include="..\AstroLan.Updater\AstroLan.Updater.csproj" ReferenceOutputAssembly="false" />
+    <ProjectReference Include="..\AstroLan.Core\AstroLan.Core.csproj" />
     <Resource Include="Assets\astro-lan.ico" />
     <Resource Include="Assets\astro-symbol.png" />
     <None Include="..\AstroLan.Tun\runtimes\win-x64\native\wintun.dll" Condition="Exists('..\AstroLan.Tun\runtimes\win-x64\native\wintun.dll')">
@@ -22,10 +23,10 @@
       <Link>wintun.dll</Link>
     </None>
   </ItemGroup>
-  <Target Name="CopyDaemonPayload" AfterTargets="Build;Publish">
+  <Target Name="CopyDaemonPayload" AfterTargets="Build">
     <PropertyGroup>
-      <_TargetPayloadRoot Condition="'$(PublishDir)' != ''">$(PublishDir)</_TargetPayloadRoot>
-      <_TargetPayloadRoot Condition="'$(_TargetPayloadRoot)' == ''">$(OutDir)</_TargetPayloadRoot>
+      <!-- PublishDir is always defined by the SDK, so a normal build must copy beside the app (OutDir). -->
+      <_TargetPayloadRoot>$(OutDir)</_TargetPayloadRoot>
     </PropertyGroup>
     <MSBuild Projects="$(MSBuildThisFileDirectory)..\AstroLan.Daemon\AstroLan.Daemon.csproj"
              Targets="GetTargetPath"
@@ -42,10 +43,10 @@
           DestinationFiles="@(DaemonPayload->'$(_TargetPayloadRoot)daemon\%(RecursiveDir)%(Filename)%(Extension)')"
           SkipUnchangedFiles="true" />
   </Target>
-  <Target Name="CopyUpdaterPayload" AfterTargets="Build;Publish">
+  <Target Name="CopyUpdaterPayload" AfterTargets="Build">
     <PropertyGroup>
-      <_TargetPayloadRoot Condition="'$(PublishDir)' != ''">$(PublishDir)</_TargetPayloadRoot>
-      <_TargetPayloadRoot Condition="'$(_TargetPayloadRoot)' == ''">$(OutDir)</_TargetPayloadRoot>
+      <!-- PublishDir is always defined by the SDK, so a normal build must copy beside the app (OutDir). -->
+      <_TargetPayloadRoot>$(OutDir)</_TargetPayloadRoot>
     </PropertyGroup>
     <MSBuild Projects="$(MSBuildThisFileDirectory)..\AstroLan.Updater\AstroLan.Updater.csproj"
              Targets="GetTargetPath"
@@ -61,6 +62,16 @@
     <Copy SourceFiles="@(UpdaterPayload)"
           DestinationFiles="@(UpdaterPayload->'$(_TargetPayloadRoot)%(Filename)%(Extension)')"
           SkipUnchangedFiles="true" />
+  </Target>
+  <Target Name="CopyPayloadToPublish" AfterTargets="Publish">
+    <ItemGroup>
+      <_PublishDaemonPayload Include="$(OutDir)daemon\**\*" />
+      <_PublishUpdaterPayload Include="$(OutDir)AstroLan.Updater*" />
+    </ItemGroup>
+    <Copy SourceFiles="@(_PublishDaemonPayload)"
+          DestinationFiles="@(_PublishDaemonPayload->'$(PublishDir)daemon\%(RecursiveDir)%(Filename)%(Extension)')"
+          SkipUnchangedFiles="true" />
+    <Copy SourceFiles="@(_PublishUpdaterPayload)" DestinationFolder="$(PublishDir)" SkipUnchangedFiles="true" />
   </Target>
   <Target Name="CopyWintunPayload" AfterTargets="Publish" Condition="'$(PublishDir)' != '' And Exists('$(MSBuildThisFileDirectory)..\AstroLan.Tun\runtimes\win-x64\native\wintun.dll')">
     <Copy SourceFiles="$(MSBuildThisFileDirectory)..\AstroLan.Tun\runtimes\win-x64\native\wintun.dll"

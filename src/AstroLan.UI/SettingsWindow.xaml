@@ -3,8 +3,8 @@
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:shell="clr-namespace:System.Windows.Shell;assembly=PresentationFramework"
         Title="Astro LAN Settings" Width="460" Height="550" ResizeMode="NoResize" WindowStyle="None"
-        WindowStartupLocation="CenterOwner" Background="{StaticResource WindowBackground}"
-        Foreground="{StaticResource PrimaryText}" Icon="pack://application:,,,/Assets/astro-lan.ico">
+        WindowStartupLocation="CenterOwner" Background="{DynamicResource WindowBackground}"
+        Foreground="{DynamicResource PrimaryText}" Icon="pack://application:,,,/Assets/astro-lan.ico">
     <shell:WindowChrome.WindowChrome>
         <shell:WindowChrome CaptionHeight="36" ResizeBorderThickness="0" CornerRadius="8"
                             GlassFrameThickness="0" UseAeroCaptionButtons="False" />
@@ -14,7 +14,7 @@
             <RowDefinition Height="36" />
             <RowDefinition Height="*" />
         </Grid.RowDefinitions>
-        <Grid Grid.Row="0" Background="{StaticResource WindowBackground}">
+        <Grid Grid.Row="0" Background="{DynamicResource WindowBackground}">
             <StackPanel Orientation="Horizontal" VerticalAlignment="Center" Margin="14,0,0,0"
                         shell:WindowChrome.IsHitTestVisibleInChrome="True">
                 <Image Source="pack://application:,,,/Assets/astro-symbol.png" Width="16" Height="16" Margin="0,0,8,0" />
@@ -32,22 +32,27 @@
             </Grid.RowDefinitions>
         <StackPanel Grid.Row="0" Margin="0,0,0,18">
             <TextBlock x:Name="SettingsTitleText" Text="Settings" FontSize="21" FontWeight="Bold" />
-            <TextBlock x:Name="SettingsDescriptionText" Text="Connection details are stored on this PC." Foreground="{StaticResource MutedText}" Margin="0,4,0,0" />
+            <TextBlock x:Name="SettingsDescriptionText" Text="Connection details are stored on this PC." Foreground="{DynamicResource MutedText}" Margin="0,4,0,0" />
         </StackPanel>
         <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto">
         <StackPanel>
-            <TextBlock x:Name="LanguageLabel" Text="Language" Foreground="{StaticResource MutedText}" FontSize="11" Margin="0,0,0,5" />
+            <TextBlock x:Name="LanguageLabel" Text="Language" Foreground="{DynamicResource MutedText}" FontSize="11" Margin="0,0,0,5" />
             <ComboBox x:Name="LanguageBox" SelectedValuePath="Tag" SelectionChanged="LanguageBox_SelectionChanged" Margin="0,0,0,14">
                 <ComboBoxItem Content="English" Tag="en" />
                 <ComboBoxItem Content="Українська" Tag="uk" />
             </ComboBox>
-            <TextBlock x:Name="NicknameLabel" Text="Nickname · visible to room members" Foreground="{StaticResource MutedText}" FontSize="11" Margin="0,0,0,5" />
+            <TextBlock x:Name="ThemeLabel" Text="Theme" Foreground="{DynamicResource MutedText}" FontSize="11" Margin="0,0,0,5" />
+            <ComboBox x:Name="ThemeBox" SelectedValuePath="Tag" SelectionChanged="ThemeBox_SelectionChanged" Margin="0,0,0,14">
+                <ComboBoxItem Content="Dark" Tag="dark" />
+                <ComboBoxItem Content="Light" Tag="light" />
+            </ComboBox>
+            <TextBlock x:Name="NicknameLabel" Text="Nickname · visible to room members" Foreground="{DynamicResource MutedText}" FontSize="11" Margin="0,0,0,5" />
             <TextBox x:Name="NicknameBox" MaxLength="24" Margin="0,0,0,14" />
-            <TextBlock x:Name="AvatarLabel" Text="Your profile avatar" Foreground="{StaticResource MutedText}" FontSize="11" Margin="0,0,0,7" />
+            <TextBlock x:Name="AvatarLabel" Text="Your profile avatar" Foreground="{DynamicResource MutedText}" FontSize="11" Margin="0,0,0,7" />
             <StackPanel Orientation="Horizontal" Margin="0,0,0,15">
-                <Border Width="68" Height="68" CornerRadius="34" Background="#253A72" ClipToBounds="True">
+                <Border Width="68" Height="68" CornerRadius="34" Background="{DynamicResource AvatarBackground}" ClipToBounds="True">
                     <Grid>
-                        <TextBlock Text="A" FontSize="28" FontWeight="Bold" Foreground="#AFC1FF" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                        <TextBlock Text="A" FontSize="28" FontWeight="Bold" Foreground="{DynamicResource AccentSoftText}" HorizontalAlignment="Center" VerticalAlignment="Center" />
                         <Image x:Name="AvatarPreview" Stretch="UniformToFill">
                             <Image.Clip><EllipseGeometry Center="34,34" RadiusX="34" RadiusY="34" /></Image.Clip>
                         </Image>
@@ -56,23 +61,26 @@
                 <StackPanel VerticalAlignment="Center" Margin="14,0,0,0">
                     <StackPanel Orientation="Horizontal">
                         <Button x:Name="ChooseImageButton" Content="Choose image…" Click="ChooseAvatarButton_Click" Padding="14,8" HorizontalAlignment="Left" />
-                        <Button x:Name="DefaultAvatarButton" Content="Default" Click="ClearAvatarButton_Click" Padding="12,8" Margin="8,0,0,0" Background="#28354B" />
+                        <Button x:Name="DefaultAvatarButton" Content="Default" Click="ClearAvatarButton_Click" Padding="12,8" Margin="8,0,0,0" Style="{StaticResource SecondaryButtonStyle}" />
                     </StackPanel>
-                    <TextBlock x:Name="AvatarHintText" Text="PNG or JPEG · shared with room members" Foreground="{StaticResource MutedText}" FontSize="10" Margin="0,7,0,0" />
+                    <TextBlock x:Name="AvatarHintText" Text="PNG or JPEG · shared with room members" Foreground="{DynamicResource MutedText}" FontSize="10" Margin="0,7,0,0" />
                 </StackPanel>
             </StackPanel>
-            <TextBlock x:Name="SignalingServerLabel" Text="Signaling server" Foreground="{StaticResource MutedText}" FontSize="11" Margin="0,0,0,5" />
+            <CheckBox x:Name="UseInviteCodesCheckBox" Content="Connect with invite codes (no server)" Margin="0,0,0,6"
+                      Checked="UseInviteCodesCheckBox_Changed" Unchecked="UseInviteCodesCheckBox_Changed" />
+            <TextBlock x:Name="UseInviteCodesHintText" Text="" Foreground="{DynamicResource MutedText}" FontSize="11" TextWrapping="Wrap" Margin="0,0,0,14" />
+            <TextBlock x:Name="SignalingServerLabel" Text="Signaling server" Foreground="{DynamicResource MutedText}" FontSize="11" Margin="0,0,0,5" />
             <TextBox x:Name="SignalingAddressBox" />
-            <TextBlock x:Name="SignalingHintText" Text="Use ws://localhost for local testing, or wss:// for a remote server." Foreground="{StaticResource MutedText}" FontSize="11" TextWrapping="Wrap" Margin="0,6,0,14" />
+            <TextBlock x:Name="SignalingHintText" Text="Use ws://localhost for local testing, or wss:// for a remote server." Foreground="{DynamicResource MutedText}" FontSize="11" TextWrapping="Wrap" Margin="0,6,0,14" />
             <CheckBox x:Name="TrustRoomMembersCheckBox" Content="Trust new members of this password-protected room automatically" IsChecked="True" Margin="0,0,0,14" />
-            <TextBlock x:Name="PeerIdLabel" Text="This PC Peer ID (automatic)" Foreground="{StaticResource MutedText}" FontSize="11" Margin="0,0,0,5" />
+            <TextBlock x:Name="PeerIdLabel" Text="This PC Peer ID (automatic)" Foreground="{DynamicResource MutedText}" FontSize="11" Margin="0,0,0,5" />
             <TextBox x:Name="PeerIdBox" IsReadOnly="True" />
-            <TextBlock x:Name="AssignedNetworkLabel" Text="Assigned Network ID" Foreground="{StaticResource MutedText}" FontSize="11" Margin="0,12,0,5" />
+            <TextBlock x:Name="AssignedNetworkLabel" Text="Assigned Network ID" Foreground="{DynamicResource MutedText}" FontSize="11" Margin="0,12,0,5" />
             <TextBox x:Name="NetworkIdBox" IsReadOnly="True" />
         </StackPanel>
         </ScrollViewer>
         <StackPanel Grid.Row="2" Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,18,0,0">
-            <Button x:Name="CancelButton" Content="Cancel" IsCancel="True" Background="#28354B" MinWidth="90" Margin="0,0,10,0" />
+            <Button x:Name="CancelButton" Content="Cancel" IsCancel="True" Style="{StaticResource SecondaryButtonStyle}" MinWidth="90" Margin="0,0,10,0" />
             <Button x:Name="SaveButton" Content="Save" IsDefault="True" Click="SaveButton_Click" MinWidth="90" />
         </StackPanel>
         </Grid>

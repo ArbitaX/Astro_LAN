@@ -36,17 +36,29 @@ public partial class MainWindow : Window
 
     public MainWindow()
     {
+        ThemeManager.Apply(_settings.Theme);
         InitializeComponent();
         DarkWindowChrome.Apply(this);
         ParticipantList.ItemsSource = _participants;
         ChatMessagesList.ItemsSource = _chatMessages;
         OwnNicknameText.Text = _settings.Nickname;
+        _directPanelOpen = _settings.UseInviteCodes;
         ApplyLocalization();
         SetOwnAvatar(_settings.AvatarPngBase64);
         LeftPanelScrollViewer.ScrollChanged += LeftPanelScrollViewer_ScrollChanged;
         LeftPanelScrollViewer.Loaded += (_, _) => UpdateLeftScrollFade();
         RoomLoginBox.TextChanged += RoomContext_Changed;
         RoomPasswordBox.PasswordChanged += RoomContext_Changed;
+        AutoAddressCheckBox.IsChecked = _settings.AutoVirtualAddresses;
+        UpdateAddressMode();
+        ScreenCapture.Register();
+        ScreenCapture.Captured += path => AppendLog(path is null
+            ? L("ScreenshotCopied")
+            : string.Format(CultureInfo.CurrentCulture, L("ScreenshotSaved"), path));
+        StartButton.IsEnabledChanged += (_, _) => UpdatePowerButton();
+        UpdatePowerButton();
+        if (Environment.GetCommandLineArgs().Contains(EnableWintunArgument) && IsRunningAsAdministrator())
+            TunCheckBox.IsChecked = true;
     }
 
     private void RoomContext_Changed(object sender, RoutedEventArgs eventArgs)
@@ -69,14 +81,23 @@ public partial class MainWindow : Window
 
         var window = new SettingsWindow(_settings, _roomGrant?.NetworkId) { Owner = this };
         if (window.ShowDialog() != true)
+        {
+            ThemeManager.Apply(_settings.Theme); // Undo the live preview.
             return;
+        }
 
+        _settings.Theme = window.SelectedTheme;
         bool serverChanged = !string.Equals(_settings.SignalingAddress, window.SignalingAddress, StringComparison.OrdinalIgnoreCase);
         _settings.SignalingAddress = window.SignalingAddress;
         _settings.Nickname = window.Nickname;
         _settings.Language = window.SelectedLanguage;
         _settings.AvatarPngBase64 = window.AvatarPngBase64;
         _settings.TrustNewRoomMembers = window.TrustNewRoomMembers;
+        bool modeChanged = _settings.UseInviteCodes != window.UseInviteCodes;
+        _settings.UseInviteCodes = window.UseInviteCodes;
+        _directPanelOpen = _settings.UseInviteCodes;
+        if (modeChanged)
+            AppendLog(_settings.UseInviteCodes ? "Invite-code mode is on: the signaling server is not used." : "Room mode is on: the signaling server is used.");
         _settings.Save();
         OwnNicknameText.Text = _settings.Nickname;
         ApplyLocalization();
@@ -103,7 +124,7 @@ public partial class MainWindow : Window
             using HttpResponseMessage response = await client.GetAsync("https://api.github.com/repos/ArbitaX/Astrolan/releases/latest");
             if (response.StatusCode == HttpStatusCode.NotFound)
             {
-                MessageBox.Show(this, L("UpdateNoReleases"), L("UpdateTitle"), MessageBoxButton.OK, MessageBoxImage.Information);
+                DarkMessageBox.Show(this, L("UpdateNoReleases"), L("UpdateTitle"), MessageBoxButton.OK, MessageBoxImage.Information, language: _settings.Language);
                 return;
             }
             response.EnsureSuccessStatusCode();
@@ -119,13 +140,13 @@ public partial class MainWindow : Window
             string latestDisplay = FormatVersion(latest);
             if (latest <= current)
             {
-                MessageBox.Show(this, string.Format(CultureInfo.CurrentCulture, L("UpdateUpToDate"), currentDisplay),
-                    L("UpdateTitle"), MessageBoxButton.OK, MessageBoxImage.Information);
+                DarkMessageBox.Show(this, string.Format(CultureInfo.CurrentCulture, L("UpdateUpToDate"), currentDisplay),
+                    L("UpdateTitle"), MessageBoxButton.OK, MessageBoxImage.Information, language: _settings.Language);
                 return;
             }
             if (_daemonProcess is { HasExited: false })
             {
-                MessageBox.Show(this, L("UpdateStopNetwork"), L("UpdateTitle"), MessageBoxButton.OK, MessageBoxImage.Warning);
+                DarkMessageBox.Show(this, L("UpdateStopNetwork"), L("UpdateTitle"), MessageBoxButton.OK, MessageBoxImage.Warning, language: _settings.Language);
                 return;
             }
 
@@ -133,9 +154,9 @@ public partial class MainWindow : Window
             if (expectedHash is null)
                 throw new InvalidDataException(L("UpdateMissingDigest"));
 
-            if (MessageBox.Show(this,
+            if (DarkMessageBox.Show(this,
                     string.Format(CultureInfo.CurrentCulture, L("UpdateAvailablePrompt"), latestDisplay, currentDisplay),
-                    L("UpdateTitle"), MessageBoxButton.YesNo, MessageBoxImage.Question) != MessageBoxResult.Yes)
+                    L("UpdateTitle"), MessageBoxButton.YesNo, MessageBoxImage.Question, language: _settings.Language) != MessageBoxResult.Yes)
                 return;
 
             CheckUpdatesButton.Content = L("DownloadingUpdate");
@@ -181,8 +202,8 @@ public partial class MainWindow : Window
         }
         catch (Exception exception) when (exception is HttpRequestException or IOException or UnauthorizedAccessException or InvalidDataException or FormatException or System.Text.Json.JsonException or System.ComponentModel.Win32Exception)
         {
-            MessageBox.Show(this, string.Format(CultureInfo.CurrentCulture, L("UpdateFailed"), exception.Message),
-                L("UpdateTitle"), MessageBoxButton.OK, MessageBoxImage.Error);
+            DarkMessageBox.Show(this, string.Format(CultureInfo.CurrentCulture, L("UpdateFailed"), exception.Message),
+                L("UpdateTitle"), MessageBoxButton.OK, MessageBoxImage.Error, language: _settings.Language);
         }
         finally
         {
@@ -289,6 +310,8 @@ public partial class MainWindow : Window
             ConnectionStateText.Text = L("RoomReady");
             AppendLog(create ? "Room created. Share its login and password with invited peers." : "Joined room successfully.");
             AppendLog($"Assigned Network ID: {grant.NetworkId}");
+            if (_daemonProcess is not { HasExited: false })
+                StartButton_Click(StartButton, new RoutedEventArgs());
         }
         catch (Exception exception) when (exception is HttpRequestException or OperationCanceledException or IOException or InvalidOperationException or ArgumentException or System.Text.Json.JsonException or UriFormatException)
         {
@@ -400,15 +423,227 @@ public partial class MainWindow : Window
         }.Uri;
     }
 
+    private const string EnableWintunArgument = "--enable-wintun";
+
+    private static bool IsRunningAsAdministrator()
+    {
+        using var identity = System.Security.Principal.WindowsIdentity.GetCurrent();
+        return new System.Security.Principal.WindowsPrincipal(identity)
+            .IsInRole(System.Security.Principal.WindowsBuiltInRole.Administrator);
+    }
+
+    private bool TryRestartAsAdministrator()
+    {
+        if (_daemonProcess is { HasExited: false })
+        {
+            DarkMessageBox.Show(this, L("WintunStopNetwork"), L("WintunAdminTitle"), MessageBoxButton.OK, MessageBoxImage.Warning, language: _settings.Language);
+            return false;
+        }
+        if (DarkMessageBox.Show(this, L("WintunAdminPrompt"), L("WintunAdminTitle"), MessageBoxButton.YesNo,
+                MessageBoxImage.Question, language: _settings.Language) != MessageBoxResult.Yes)
+            return false;
+
+        string executable = Environment.ProcessPath ?? Path.Combine(AppContext.BaseDirectory, "AstroLan.UI.exe");
+        try
+        {
+            Process.Start(new ProcessStartInfo(executable, EnableWintunArgument)
+            {
+                UseShellExecute = true,
+                Verb = "runas",
+                WorkingDirectory = AppContext.BaseDirectory
+            });
+        }
+        catch (System.ComponentModel.Win32Exception exception) when (exception.NativeErrorCode == 1223)
+        {
+            return false; // User declined the UAC prompt.
+        }
+        catch (System.ComponentModel.Win32Exception exception)
+        {
+            DarkMessageBox.Show(this, exception.Message, L("WintunAdminTitle"), MessageBoxButton.OK, MessageBoxImage.Error, language: _settings.Language);
+            return false;
+        }
+
+        _allowClose = true;
+        Close();
+        return true;
+    }
+
     private void TunCheckBox_Changed(object sender, RoutedEventArgs eventArgs)
     {
+        if (TunCheckBox.IsChecked == true && !IsRunningAsAdministrator())
+        {
+            if (!TryRestartAsAdministrator())
+                TunCheckBox.IsChecked = false;
+            return;
+        }
+
         bool enabled = TunCheckBox.IsChecked == true;
         TunIpBox.IsEnabled = enabled;
         PeerAddressesBox.IsEnabled = enabled;
         DiscoveryPortsBox.IsEnabled = enabled;
+        AutoAddressCheckBox.IsEnabled = enabled;
+        AutoAddressPanel.Opacity = enabled ? 1 : 0.55;
     }
 
+    private void AutoAddressCheckBox_Changed(object sender, RoutedEventArgs eventArgs)
+    {
+        // Checked can fire while InitializeComponent is still building the panels below the checkbox.
+        if (!IsInitialized || AutoAddressPanel is null || ManualAddressPanel is null)
+            return;
+        UpdateAddressMode();
+        bool automatic = AutoAddressCheckBox.IsChecked == true;
+        if (_settings.AutoVirtualAddresses == automatic)
+            return;
+        _settings.AutoVirtualAddresses = automatic;
+        try { _settings.Save(); }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or InvalidOperationException)
+        {
+            AppendLog($"Could not save settings: {exception.Message}", isError: true);
+        }
+    }
+
+    private void UpdateAddressMode()
+    {
+        bool automatic = AutoAddressCheckBox.IsChecked == true;
+        AutoAddressPanel.Visibility = automatic ? Visibility.Visible : Visibility.Collapsed;
+        ManualAddressPanel.Visibility = automatic ? Visibility.Collapsed : Visibility.Visible;
+        bool enabled = TunCheckBox.IsChecked == true;
+        AutoAddressCheckBox.IsEnabled = enabled;
+        AutoAddressPanel.Opacity = enabled ? 1 : 0.55;
+    }
+
+    /// <summary>How the next daemon start finds peers: null uses the signaling room, otherwise invite codes.</summary>
+    private sealed record DirectLaunch(string? NetworkId, string? Invite);
+
+    private DirectLaunch? _directLaunch;
+    private bool _directPanelOpen;
+
     private async void StartButton_Click(object sender, RoutedEventArgs eventArgs)
+    {
+        _directLaunch = null;
+        await StartDaemonAsync();
+    }
+
+    private void DirectModeToggleButton_Click(object sender, RoutedEventArgs eventArgs)
+    {
+        _directPanelOpen = !_directPanelOpen;
+        UpdateRoomCardMode();
+    }
+
+    private void UpdateRoomCardMode()
+    {
+        DirectPanel.Visibility = _directPanelOpen ? Visibility.Visible : Visibility.Collapsed;
+        if (_directPanelOpen)
+        {
+            RoomEntryPanel.Visibility = Visibility.Collapsed;
+            CreatedRoomCredentialsPanel.Visibility = Visibility.Collapsed;
+        }
+        else
+        {
+            bool roomCreated = CreatedRoomLoginBox.Text.Length > 0 && _roomGrant is not null;
+            CreatedRoomCredentialsPanel.Visibility = roomCreated ? Visibility.Visible : Visibility.Collapsed;
+            RoomEntryPanel.Visibility = roomCreated ? Visibility.Collapsed : Visibility.Visible;
+        }
+        JoinRoomTitleText.Text = L(_directPanelOpen ? "DirectTitle" : "JoinRoom");
+        RoomHintText.Text = L(_directPanelOpen ? "DirectHint" : "RoomHint");
+        RoomHintText.TextWrapping = TextWrapping.Wrap;
+        DirectModeToggleButton.Content = L(_directPanelOpen ? "DirectBack" : "DirectToggle");
+        UpdateDirectControls();
+        UpdatePowerButton();
+    }
+
+    private void UpdateDirectControls()
+    {
+        bool running = _daemonProcess is { HasExited: false };
+        bool directRunning = running && _directLaunch is not null;
+        bool hosting = _directLaunch is { NetworkId: not null };
+        CreateInviteButton.IsEnabled = !running;
+        CreateInviteButton.Visibility = directRunning ? Visibility.Collapsed : Visibility.Visible;
+        UseFriendCodeButton.IsEnabled = !running || directRunning;
+        UseFriendCodeButton.Content = L(directRunning ? "AddFriendCode" : "ConnectWithCode");
+        FriendCodeLabelText.Text = L(directRunning && hosting ? "FriendReplyCode" : "FriendCode");
+        OwnInviteLabelText.Text = L(hosting ? "OwnInviteHost" : "OwnInviteGuest");
+        if (!directRunning)
+        {
+            OwnInvitePanel.Visibility = Visibility.Collapsed;
+            OwnInviteBox.Clear();
+        }
+        DirectModeToggleButton.IsEnabled = !running;
+    }
+
+    private async void CreateInviteButton_Click(object sender, RoutedEventArgs eventArgs)
+    {
+        if (_daemonProcess is { HasExited: false })
+            return;
+        string networkId = "d" + Convert.ToHexString(RandomNumberGenerator.GetBytes(12)).ToLowerInvariant();
+        _directLaunch = new DirectLaunch(networkId, null);
+        await StartDaemonAsync();
+    }
+
+    private async void UseFriendCodeButton_Click(object sender, RoutedEventArgs eventArgs)
+    {
+        string code = string.Concat(FriendCodeBox.Text.Where(static character => !char.IsWhiteSpace(character)));
+        if (!code.StartsWith("ASTRO-", StringComparison.Ordinal) || code.Length is < 40 or > 4000)
+        {
+            await ShowErrorAsync(L("InvalidInviteCode"));
+            return;
+        }
+
+        if (_daemonProcess is { HasExited: false } process)
+        {
+            if (_directLaunch is null)
+                return;
+            try
+            {
+                await process.StandardInput.WriteLineAsync($"PEER|{code}");
+                FriendCodeBox.Clear();
+            }
+            catch (Exception exception) when (exception is IOException or InvalidOperationException or ObjectDisposedException)
+            {
+                AppendLog($"Could not pass the invite code to the network process: {exception.Message}", isError: true);
+            }
+            return;
+        }
+
+        _directLaunch = new DirectLaunch(null, code);
+        FriendCodeBox.Clear();
+        await StartDaemonAsync();
+    }
+
+    private void CopyInviteButton_Click(object sender, RoutedEventArgs eventArgs)
+    {
+        if (OwnInviteBox.Text.Length == 0)
+            return;
+        try
+        {
+            Clipboard.SetText(OwnInviteBox.Text);
+            AppendLog(L("InviteCodeCopied"));
+        }
+        catch (System.Runtime.InteropServices.ExternalException exception)
+        {
+            AppendLog($"Could not copy the invite code: {exception.Message}", isError: true);
+        }
+    }
+
+    private bool TryHandleInviteCode(string? line)
+    {
+        const string prefix = "Invite code: ";
+        if (line is null || !line.StartsWith(prefix, StringComparison.Ordinal))
+            return false;
+        string code = line[prefix.Length..].Trim();
+        Dispatcher.BeginInvoke(new Action(() =>
+        {
+            OwnInviteBox.Text = code;
+            OwnInvitePanel.Visibility = Visibility.Visible;
+            UpdateDirectControls();
+            AppendLog(_directLaunch is { NetworkId: not null }
+                ? "Invite code is ready. Copy it and send it to your friend."
+                : "Reply code is ready. Copy it and send it back to your friend.");
+        }));
+        return true;
+    }
+
+    private async Task StartDaemonAsync()
     {
         if (_daemonProcess is { HasExited: false })
             return;
@@ -419,7 +654,7 @@ public partial class MainWindow : Window
             var process = new Process { StartInfo = startInfo, EnableRaisingEvents = true };
             process.OutputDataReceived += (_, args) =>
             {
-                if (!TryHandleChatMessage(args.Data) && !TryHandleChatStatus(args.Data) && !TryHandlePeerProfile(args.Data) && !TryHandlePeerAvatar(args.Data) && !TryHandlePeerLeft(args.Data))
+                if (!TryHandleInviteCode(args.Data) && !TryHandleChatMessage(args.Data) && !TryHandleChatStatus(args.Data) && !TryHandlePeerProfile(args.Data) && !TryHandlePeerAvatar(args.Data) && !TryHandlePeerLeft(args.Data))
                     AppendLog(args.Data);
             };
             process.ErrorDataReceived += (_, args) => AppendLog(args.Data, isError: true);
@@ -451,11 +686,15 @@ public partial class MainWindow : Window
         if (!File.Exists(daemonPath))
             throw new FileNotFoundException("Daemon files were not copied beside the UI. Rebuild the solution.", daemonPath);
 
+        DirectLaunch? direct = _directLaunch;
         string signal = _settings.SignalingAddress.Trim();
-        if (!Uri.TryCreate(signal, UriKind.Absolute, out Uri? signalUri) || signalUri.Scheme is not ("ws" or "wss"))
-            throw new ArgumentException("Enter a valid ws:// or wss:// signaling address.");
-        if (_roomGrant is null)
-            throw new ArgumentException("Create or join a room before starting the network.");
+        if (direct is null)
+        {
+            if (!Uri.TryCreate(signal, UriKind.Absolute, out Uri? signalUri) || signalUri.Scheme is not ("ws" or "wss"))
+                throw new ArgumentException("Enter a valid ws:// or wss:// signaling address.");
+            if (_roomGrant is null)
+                throw new ArgumentException("Create or join a room before starting the network.");
+        }
 
         var startInfo = new ProcessStartInfo
         {
@@ -467,13 +706,28 @@ public partial class MainWindow : Window
             RedirectStandardError = true,
             RedirectStandardInput = true
         };
-        Add(startInfo, "--signal", signal);
-        Add(startInfo, "--network", _roomGrant.NetworkId);
+        if (direct is not null)
+        {
+            // Serverless: peers are added from invite codes the users exchange themselves.
+            if (direct.Invite is not null)
+                Add(startInfo, "--invite", direct.Invite);
+            else
+            {
+                startInfo.ArgumentList.Add("--direct");
+                Add(startInfo, "--network", direct.NetworkId!);
+            }
+            startInfo.Environment.Remove("ASTROLAN_SIGNALING_TOKEN");
+        }
+        else
+        {
+            Add(startInfo, "--signal", signal);
+            Add(startInfo, "--network", _roomGrant!.NetworkId);
+            if (_settings.TrustNewRoomMembers)
+                startInfo.ArgumentList.Add("--trust-room-members");
+            startInfo.Environment["ASTROLAN_SIGNALING_TOKEN"] = _roomGrant.JoinToken;
+        }
         Add(startInfo, "--peer-id", _settings.PeerId.ToString(CultureInfo.InvariantCulture));
         Add(startInfo, "--nickname", _settings.Nickname);
-        if (_settings.TrustNewRoomMembers)
-            startInfo.ArgumentList.Add("--trust-room-members");
-        startInfo.Environment["ASTROLAN_SIGNALING_TOKEN"] = _roomGrant.JoinToken;
 
         foreach (string line in Lines(TrustedPeersBox.Text))
         {
@@ -495,7 +749,12 @@ public partial class MainWindow : Window
         if (avatarFile is not null)
             Add(startInfo, "--avatar-file", avatarFile);
 
-        if (TunCheckBox.IsChecked == true)
+        if (TunCheckBox.IsChecked == true && AutoAddressCheckBox.IsChecked == true)
+        {
+            // Every daemon derives addresses from peer IDs, so there is nothing for the user to type.
+            Add(startInfo, "--tun-ip", "auto");
+        }
+        else if (TunCheckBox.IsChecked == true)
         {
             string tunAddress = TunIpBox.Text.Trim();
             string[] ipParts = tunAddress.Split('/', 2);
@@ -511,13 +770,17 @@ public partial class MainWindow : Window
                     throw new ArgumentException($"Invalid peer virtual address: {line}");
                 Add(startInfo, "--peer-ip", $"{remoteId}={address}");
             }
+        }
+        if (TunCheckBox.IsChecked == true)
+        {
             foreach (string value in SplitCsv(DiscoveryPortsBox.Text))
             {
                 if (!ushort.TryParse(value, NumberStyles.None, CultureInfo.InvariantCulture, out ushort port) || port == 0)
                     throw new ArgumentException($"Invalid game discovery UDP port: {value}");
                 Add(startInfo, "--discovery-port", value);
             }
-            AppendLog("Wintun requires this UI to run as Administrator.");
+            if (!IsRunningAsAdministrator())
+                AppendLog("Wintun requires this UI to run as Administrator.");
         }
 
         _controlPipeName = $"AstroLanUI_{Environment.ProcessId}_{Guid.NewGuid():N}";
@@ -590,8 +853,85 @@ public partial class MainWindow : Window
         SetRunning(false, "Offline");
     }
 
+    private void PowerButton_MouseLeftButtonUp(object sender, MouseButtonEventArgs eventArgs)
+    {
+        if (_ringCompact)
+        {
+            if (StopButton.IsEnabled)
+                StopButton_Click(StopButton, new RoutedEventArgs());
+            return;
+        }
+        if (_directPanelOpen && _daemonProcess is not { HasExited: false })
+        {
+            CreateInviteButton_Click(CreateInviteButton, new RoutedEventArgs());
+            return;
+        }
+        if (StartButton.IsEnabled)
+        {
+            StartButton_Click(StartButton, new RoutedEventArgs());
+            return;
+        }
+        if (_roomGrant is null && _daemonProcess is not { HasExited: false })
+        {
+            LeftPanelScrollViewer.ScrollToTop();
+            RoomLoginBox.Focus();
+        }
+    }
+
+    private bool _ringCompact;
+
+    private void SetRingCompact(bool compact)
+    {
+        if (_ringCompact == compact)
+            return;
+        _ringCompact = compact;
+
+        const double compactScale = 0.34;
+        double compactSize = PowerButton.Width * compactScale;
+        double offsetX = compact ? -(ConnectionCard.ActualWidth / 2 - compactSize / 2) : 0;
+        double offsetY = compact ? -(ConnectionCard.ActualHeight / 2 - compactSize / 2) : 0;
+        var duration = TimeSpan.FromMilliseconds(520);
+        var ease = new System.Windows.Media.Animation.CubicEase { EasingMode = System.Windows.Media.Animation.EasingMode.EaseInOut };
+
+        void Animate(System.Windows.Media.Animation.IAnimatable target, DependencyProperty property, double to, TimeSpan? time = null) =>
+            target.BeginAnimation(property, new System.Windows.Media.Animation.DoubleAnimation(to, time ?? duration) { EasingFunction = ease });
+
+        Animate(PowerScale, ScaleTransform.ScaleXProperty, compact ? compactScale : 1);
+        Animate(PowerScale, ScaleTransform.ScaleYProperty, compact ? compactScale : 1);
+        Animate(PowerOffset, TranslateTransform.XProperty, offsetX);
+        Animate(PowerOffset, TranslateTransform.YProperty, offsetY);
+        Animate(PowerFullContent, OpacityProperty, compact ? 0 : 1, TimeSpan.FromMilliseconds(compact ? 180 : 450));
+        Animate(PowerCompactGlyph, OpacityProperty, compact ? 1 : 0, TimeSpan.FromMilliseconds(compact ? 450 : 180));
+
+        if (compact)
+            RingSpin.BeginAnimation(RotateTransform.AngleProperty,
+                new System.Windows.Media.Animation.DoubleAnimation(-90, 270, TimeSpan.FromSeconds(6))
+                {
+                    RepeatBehavior = System.Windows.Media.Animation.RepeatBehavior.Forever
+                });
+        else
+            RingSpin.BeginAnimation(RotateTransform.AngleProperty,
+                new System.Windows.Media.Animation.DoubleAnimation(-90, TimeSpan.FromMilliseconds(500)) { EasingFunction = ease });
+        UpdatePowerButton();
+    }
+
+    private void UpdatePowerButton()
+    {
+        // Keep the button opaque so the ring text underneath never shows through; dim it with a solid colour instead.
+        bool active = _ringCompact || StartButton.IsEnabled || _directPanelOpen;
+        PowerFill.SetResourceReference(System.Windows.Shapes.Shape.FillProperty, active ? "Accent" : "PowerDisabledFill");
+        PowerFill.Effect = active ? new System.Windows.Media.Effects.DropShadowEffect
+        {
+            BlurRadius = 22, ShadowDepth = 0, Opacity = 0.45, Color = (Color)FindResource("AccentGlowColor")
+        } : null;
+        PowerIcon.Opacity = PowerButtonText.Opacity = active ? 1 : 0.6;
+        PowerButton.ToolTip = _ringCompact ? L("Stop") : null;
+    }
+
     private void SetRunning(bool running, string status)
     {
+        SetRingCompact(running);
+        Dispatcher.BeginInvoke(new Action(UpdateDirectControls));
         StartButton.IsEnabled = !running && _roomGrant is not null;
         StopButton.IsEnabled = running;
         CreateRoomButton.IsEnabled = !running;
@@ -614,7 +954,7 @@ public partial class MainWindow : Window
         };
         StatusText.Text = localizedStatus;
         ConnectionStateText.Text = localizedStatus;
-        StatusDot.Fill = running ? new SolidColorBrush(Color.FromRgb(69, 210, 145)) : new SolidColorBrush(Color.FromRgb(119, 131, 154));
+        StatusDot.SetResourceReference(System.Windows.Shapes.Shape.FillProperty, running ? "StatusDotOnline" : "StatusDotIdle");
     }
 
     private void AppendLog(string? line, bool isError = false)
@@ -839,6 +1179,10 @@ public partial class MainWindow : Window
         CopyRoomPasswordButton.Content = L("Copy");
         VirtualAdapterTitleText.Text = L("VirtualAdapter");
         TunCheckBox.Content = L("EnableWintun");
+        AutoAddressCheckBox.Content = L("AutoAddresses");
+        OwnVirtualAddressLabelText.Text = L("OwnVirtualAddress");
+        AutoAddressHintText.Text = L("AutoAddressesHint");
+        OwnVirtualAddressText.Text = AstroLan.Core.VirtualAddressPlan.ForPeer(_settings.PeerId).ToString();
         LocalAddressLabelText.Text = L("LocalAddress");
         PeerAddressesLabelText.Text = L("PeerAddresses");
         GamePortsLabelText.Text = L("GamePorts");
@@ -856,6 +1200,10 @@ public partial class MainWindow : Window
         ConnectionActivityExpander.Header = L("ConnectionActivity");
         VerifyFingerprintsText.Text = L("VerifyFingerprints");
         StartButton.Content = L("StartNetwork");
+        PowerButtonText.Text = L(_directPanelOpen ? "CreateInvite" : "StartNetwork");
+        CreateInviteButton.Content = L("CreateInvite");
+        CopyInviteButton.Content = L("Copy");
+        UpdateRoomCardMode();
         StopButton.Content = L("Stop");
         UpdateParticipantCount();
         if (_daemonProcess is not { HasExited: false })
@@ -923,7 +1271,8 @@ public partial class MainWindow : Window
         {
             Interlocked.Decrement(ref _pendingLogCount);
             batch.AppendLine(line);
-            signalingConnected |= line.Contains("Connected to signaling", StringComparison.OrdinalIgnoreCase);
+            signalingConnected |= line.Contains("Connected to signaling", StringComparison.OrdinalIgnoreCase) ||
+                line.Contains("Direct mode ready", StringComparison.OrdinalIgnoreCase);
             peerConnected |= line.Contains("Secure UDP peer session established", StringComparison.OrdinalIgnoreCase);
         }
 
@@ -981,7 +1330,7 @@ public partial class MainWindow : Window
 
     private Task ShowErrorAsync(string message)
     {
-        MessageBox.Show(this, message, "Astro LAN", MessageBoxButton.OK, MessageBoxImage.Warning);
+        DarkMessageBox.Show(this, message, "Astro LAN", MessageBoxButton.OK, MessageBoxImage.Warning, language: _settings.Language);
         return Task.CompletedTask;
     }
 

@@ -17,9 +17,12 @@ public partial class SettingsWindow : Window
         _networkId = networkId;
         SignalingAddressBox.Text = settings.SignalingAddress;
         TrustRoomMembersCheckBox.IsChecked = settings.TrustNewRoomMembers;
+        UseInviteCodesCheckBox.IsChecked = settings.UseInviteCodes;
+        UpdateServerFieldsState();
         NicknameBox.Text = settings.Nickname;
         PeerIdBox.Text = settings.PeerId.ToString(CultureInfo.InvariantCulture);
         LanguageBox.SelectedValue = Localization.Normalize(settings.Language);
+        ThemeBox.SelectedValue = ThemeManager.Normalize(settings.Theme);
         ApplyLocalization(SelectedLanguage);
         AvatarPngBase64 = settings.AvatarPngBase64;
         UpdateAvatarPreview();
@@ -28,8 +31,26 @@ public partial class SettingsWindow : Window
     public string SignalingAddress => SignalingAddressBox.Text.Trim();
     public string Nickname => NicknameBox.Text.Trim();
     public string SelectedLanguage => Localization.Normalize(LanguageBox.SelectedValue as string);
+    public string SelectedTheme => ThemeManager.Normalize(ThemeBox.SelectedValue as string);
+
+    // Live preview; MainWindow re-applies the saved theme if the dialog is cancelled.
+    private void ThemeBox_SelectionChanged(object sender, System.Windows.Controls.SelectionChangedEventArgs eventArgs)
+    {
+        if (IsInitialized && ThemeBox.SelectedValue is string theme)
+            ThemeManager.Apply(theme);
+    }
     public string? AvatarPngBase64 { get; private set; }
     public bool TrustNewRoomMembers => TrustRoomMembersCheckBox.IsChecked == true;
+    public bool UseInviteCodes => UseInviteCodesCheckBox.IsChecked == true;
+
+    private void UseInviteCodesCheckBox_Changed(object sender, RoutedEventArgs eventArgs) => UpdateServerFieldsState();
+
+    private void UpdateServerFieldsState()
+    {
+        bool serverUsed = UseInviteCodesCheckBox.IsChecked != true;
+        SignalingAddressBox.IsEnabled = serverUsed;
+        TrustRoomMembersCheckBox.IsEnabled = serverUsed;
+    }
 
     private void LanguageBox_SelectionChanged(object sender, System.Windows.Controls.SelectionChangedEventArgs eventArgs)
     {
@@ -48,6 +69,9 @@ public partial class SettingsWindow : Window
         LanguageLabel.Text = L("Language");
         ((System.Windows.Controls.ComboBoxItem)LanguageBox.Items[0]).Content = L("English");
         ((System.Windows.Controls.ComboBoxItem)LanguageBox.Items[1]).Content = L("Ukrainian");
+        ThemeLabel.Text = L("Theme");
+        ((System.Windows.Controls.ComboBoxItem)ThemeBox.Items[0]).Content = L("ThemeDark");
+        ((System.Windows.Controls.ComboBoxItem)ThemeBox.Items[1]).Content = L("ThemeLight");
         NicknameLabel.Text = L("NicknameLabel");
         AvatarLabel.Text = L("AvatarLabel");
         ChooseImageButton.Content = L("ChooseImage");
@@ -56,6 +80,8 @@ public partial class SettingsWindow : Window
         SignalingServerLabel.Text = L("SignalingServer");
         SignalingHintText.Text = L("SignalingHint");
         TrustRoomMembersCheckBox.Content = L("TrustRoomMembers");
+        UseInviteCodesCheckBox.Content = L("UseInviteCodes");
+        UseInviteCodesHintText.Text = L("UseInviteCodesHint");
         PeerIdLabel.Text = L("PeerId");
         AssignedNetworkLabel.Text = L("AssignedNetwork");
         NetworkIdBox.Text = _networkId ?? L("JoinOrCreateHint");
@@ -114,23 +140,23 @@ public partial class SettingsWindow : Window
         }
         catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or NotSupportedException or InvalidOperationException or ArgumentException or FormatException or System.Runtime.InteropServices.COMException)
         {
-            MessageBox.Show(this, exception.Message, "Astro LAN avatar", MessageBoxButton.OK, MessageBoxImage.Warning);
+            DarkMessageBox.Show(this, exception.Message, "Astro LAN avatar", MessageBoxButton.OK, MessageBoxImage.Warning, language: SelectedLanguage);
         }
     }
 
     private void SaveButton_Click(object sender, RoutedEventArgs eventArgs)
     {
-        if (!AppSettings.IsValidSignalingAddress(SignalingAddress))
+        if (!UseInviteCodes && !AppSettings.IsValidSignalingAddress(SignalingAddress))
         {
-            MessageBox.Show(this, Localization.Get("InvalidSignal", SelectedLanguage), Localization.Get("WindowTitle", SelectedLanguage),
-                MessageBoxButton.OK, MessageBoxImage.Warning);
+            DarkMessageBox.Show(this, Localization.Get("InvalidSignal", SelectedLanguage), Localization.Get("WindowTitle", SelectedLanguage),
+                MessageBoxButton.OK, MessageBoxImage.Warning, language: SelectedLanguage);
             return;
         }
 
         if (!AppSettings.IsValidNickname(Nickname))
         {
-            MessageBox.Show(this, Localization.Get("InvalidNickname", SelectedLanguage), Localization.Get("WindowTitle", SelectedLanguage),
-                MessageBoxButton.OK, MessageBoxImage.Warning);
+            DarkMessageBox.Show(this, Localization.Get("InvalidNickname", SelectedLanguage), Localization.Get("WindowTitle", SelectedLanguage),
+                MessageBoxButton.OK, MessageBoxImage.Warning, language: SelectedLanguage);
             return;
         }
 

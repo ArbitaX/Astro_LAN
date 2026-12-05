@@ -1,0 +1,36 @@
+<ResourceDictionary xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+                    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+    <!-- Every key here must also exist in Dark.xaml. -->
+    <SolidColorBrush x:Key="WindowBackground" Color="#EEF1F8" />
+    <SolidColorBrush x:Key="PanelBackground" Color="#FFFFFF" />
+    <SolidColorBrush x:Key="InputBackground" Color="#F5F7FC" />
+    <SolidColorBrush x:Key="InsetBackground" Color="#F2F5FB" />
+    <SolidColorBrush x:Key="LogBackground" Color="#F7F8FC" />
+    <SolidColorBrush x:Key="PrimaryText" Color="#151C2E" />
+    <SolidColorBrush x:Key="MutedText" Color="#5B6882" />
+    <SolidColorBrush x:Key="PlaceholderText" Color="#8C96AB" />
+    <SolidColorBrush x:Key="Accent" Color="#4F6EF7" />
+    <SolidColorBrush x:Key="AccentText" Color="#FFFFFF" />
+    <SolidColorBrush x:Key="AccentSoftText" Color="#3550C9" />
+    <SolidColorBrush x:Key="SubtleBorder" Color="#D3DAE8" />
+    <SolidColorBrush x:Key="PopupBorder" Color="#C7D0E2" />
+    <SolidColorBrush x:Key="ItemHighlight" Color="#DFE6FF" />
+    <SolidColorBrush x:Key="ItemSelected" Color="#EBEFFA" />
+    <SolidColorBrush x:Key="ScrollThumb" Color="#C3CBDB" />
+    <SolidColorBrush x:Key="ScrollThumbHover" Color="#93A0BC" />
+    <SolidColorBrush x:Key="SecondaryButtonBackground" Color="#E3E8F2" />
+    <SolidColorBrush x:Key="SecondaryButtonText" Color="#1E2840" />
+    <SolidColorBrush x:Key="HoverOverlay" Color="#000000" />
+    <SolidColorBrush x:Key="StatusPillBackground" Color="#E5EAF4" />
+    <SolidColorBrush x:Key="StatusDotIdle" Color="#98A3BA" />
+    <SolidColorBrush x:Key="StatusDotOnline" Color="#22A86B" />
+    <SolidColorBrush x:Key="RingTrack" Color="#DCE2EF" />
+    <SolidColorBrush x:Key="PowerDisabledFill" Color="#B9C3DA" />
+    <SolidColorBrush x:Key="AvatarBackground" Color="#D9E1FF" />
+    <SolidColorBrush x:Key="AvatarBorder" Color="#C2CEF4" />
+    <SolidColorBrush x:Key="IconBadgeBackground" Color="#E3E9FF" />
+    <SolidColorBrush x:Key="BadgeBackground" Color="#E8EDF8" />
+    <SolidColorBrush x:Key="OwnBubbleBackground" Color="#DCE4FF" />
+    <Color x:Key="AccentGlowColor">#4F6EF7</Color>
+    <Color x:Key="ShadowColor">#5B6882</Color>
+</ResourceDictionary>

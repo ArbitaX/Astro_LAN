@@ -26,7 +26,7 @@ if (!Arguments.TryParse(args, out Arguments? options, out string? error) || opti
 }
 
 string? joinToken = Environment.GetEnvironmentVariable("ASTROLAN_SIGNALING_TOKEN");
-if (string.IsNullOrWhiteSpace(joinToken))
+if (!options.Direct && string.IsNullOrWhiteSpace(joinToken))
 {
     Console.Error.WriteLine("Set ASTROLAN_SIGNALING_TOKEN to the same value configured on the signaling server.");
     return 2;
@@ -93,6 +93,7 @@ try
     sockets.Add(ipv6Socket);
 
     List<PeerEndpointCandidate> candidates = GatherHostCandidates(ipv4Socket, ipv6Socket);
+    IPEndPoint? stunKeepAliveEndpoint = null;
     foreach (StunServerEndpoint stunServer in options.StunServers)
     {
         IPAddress[] resolvedAddresses;
@@ -109,6 +110,10 @@ try
             continue;
         }
 
+        stunKeepAliveEndpoint ??= resolvedAddresses
+            .Where(static address => address.AddressFamily == AddressFamily.InterNetwork)
+            .Select(address => new IPEndPoint(address, stunServer.Port))
+            .FirstOrDefault();
         Task<PeerEndpointCandidate?>[] discoveryTasks = resolvedAddresses
             .Where(static address => address.AddressFamily is AddressFamily.InterNetwork or AddressFamily.InterNetworkV6)
             .Distinct()
@@ -143,16 +148,14 @@ try
         }
     }
 
-    SignalingMessage joined = await signaling.ConnectAsync(
-        options.SignalingUri, options.NetworkId, options.PeerId, joinToken,
-        Convert.ToBase64String(identity.PublicKey.Span), avatarBase64, options.Nickname, shutdown.Token);
-
     var ipv4Hub = new UdpPeerHub(ipv4Socket);
     var ipv6Hub = new UdpPeerHub(ipv6Socket);
     hubs.Add(ipv4Hub);
     hubs.Add(ipv6Hub);
     ipv4Hub.Start(shutdown.Token);
     ipv6Hub.Start(shutdown.Token);
+    var profiles = new ProfileExchange(options.Nickname, avatarBase64,
+        (peerId, nickname, avatar) => PrintPeerProfile(peerId, nickname, avatar));
     peerCoordinator = new PeerConnectionCoordinator(
         options.PeerId,
         options.NetworkId,
@@ -167,9 +170,39 @@ try
         virtualNetwork,
         options.VirtualPeerAddresses,
         shutdown.Token,
-        PrintChatMessage,
-        options.TrustNewRoomMembers);
-    chatInputTask = ListenForChatAsync(peerCoordinator, shutdown.Token);
+        (peerId, payload) =>
+        {
+            if (ProfileExchange.IsProfileMessage(payload.Span))
+                profiles.Receive(peerId, payload.Span);
+            else
+                PrintChatMessage(peerId, payload);
+        },
+        options.TrustNewRoomMembers,
+        options.AutoVirtualAddresses);
+    PeerConnectionCoordinator coordinator = peerCoordinator;
+    // Share nickname and avatar directly over every new encrypted session (needed when there is no server).
+    coordinator.PeerConnected += peerId => _ = profiles.SendAsync(
+        message => coordinator.SendApplicationMessageToAsync(peerId, message, shutdown.Token), shutdown.Token);
+    Action<string>? addInvite = options.Direct
+        ? code => { lock (trustStore) AddInvitePeer(code, options, coordinator, trustStore); }
+        : null;
+    // Console.In.ReadLineAsync blocks synchronously on redirected stdin, so it must not run on the startup path.
+    chatInputTask = Task.Run(() => ListenForChatAsync(coordinator, addInvite, shutdown.Token));
+
+    if (options.Direct)
+    {
+        string ownInvite = InviteCode.Create(options.NetworkId, options.PeerId, identity.PublicKey.Span, options.Nickname, candidates).Encode();
+        Console.WriteLine($"Invite code: {ownInvite}");
+        Console.WriteLine($"Direct mode ready as peer {options.PeerId} in network '{options.NetworkId}' (no signaling server).");
+        if (options.Invite is not null)
+            lock (trustStore) AddInvitePeer(options.Invite, options, coordinator, trustStore);
+        await KeepNatMappingAliveAsync(ipv4Socket, stunKeepAliveEndpoint, shutdown.Token);
+        return 0;
+    }
+
+    SignalingMessage joined = await signaling.ConnectAsync(
+        options.SignalingUri!, options.NetworkId, options.PeerId, joinToken!,
+        Convert.ToBase64String(identity.PublicKey.Span), avatarBase64, options.Nickname, shutdown.Token);
 
     Console.WriteLine($"Connected to signaling as peer {options.PeerId} in network '{options.NetworkId}'.");
     Console.WriteLine($"Existing peers: {joined.Peers?.Length ?? 0}");
@@ -320,13 +353,79 @@ static async Task ListenForStopAsync(NamedPipeServerStream pipe, CancellationTok
     }
 }
 
-static async Task ListenForChatAsync(PeerConnectionCoordinator coordinator, CancellationToken cancellationToken)
+static void AddInvitePeer(object inviteOrCode, Arguments options, PeerConnectionCoordinator coordinator, PeerTrustStore trustStore)
+{
+    InviteCode? invite = inviteOrCode as InviteCode;
+    if (invite is null && !InviteCode.TryDecode(inviteOrCode as string, out invite, out string? error))
+    {
+        Console.Error.WriteLine($"Invite error: {error}");
+        return;
+    }
+    if (invite!.NetworkId != options.NetworkId)
+    {
+        Console.Error.WriteLine("Invite error: this code belongs to a different invite. Ask your friend for the reply code to YOUR invite.");
+        return;
+    }
+    if (invite.PeerId == options.PeerId)
+    {
+        Console.Error.WriteLine("Invite error: this is your own code. Paste your friend's code instead.");
+        return;
+    }
+
+    // The code was pasted explicitly by the user from a trusted channel, so it pins the friend's key.
+    byte[] publicKey = Convert.FromBase64String(invite.IdentityPublicKey);
+    string fingerprint = Convert.ToHexString(SHA256.HashData(publicKey)).ToLowerInvariant();
+    CryptographicOperations.ZeroMemory(publicKey);
+    try
+    {
+        trustStore.TrustFingerprint(invite.PeerId, fingerprint);
+    }
+    catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or ArgumentException)
+    {
+        Console.Error.WriteLine($"Invite error: could not save the friend's key: {exception.Message}");
+        return;
+    }
+
+    Console.WriteLine($"Invite accepted for peer {invite.PeerId}; connecting directly.");
+    PrintPeerProfile(invite.PeerId, invite.Nickname, null);
+    PrintPeerIdentity(invite.PeerId, invite.IdentityPublicKey, trustStore);
+    coordinator.UpdatePeerIdentity(invite.PeerId, invite.IdentityPublicKey);
+    foreach (PeerEndpointCandidate candidate in invite.ToCandidates())
+        coordinator.UpdateCandidate(invite.PeerId, candidate);
+}
+
+static async Task KeepNatMappingAliveAsync(Socket socket, IPEndPoint? stunServer, CancellationToken cancellationToken)
+{
+    // Without a server, the public port printed in the invite must stay open while the code travels through a messenger.
+    // A STUN binding request every 15 seconds refreshes the NAT mapping; the UDP hub ignores the replies.
+    byte[] request = new byte[20];
+    while (!cancellationToken.IsCancellationRequested)
+    {
+        await Task.Delay(TimeSpan.FromSeconds(15), cancellationToken);
+        if (stunServer is null)
+            continue;
+        request[0] = 0x00; request[1] = 0x01; // Binding request
+        request[2] = 0x00; request[3] = 0x00; // No attributes
+        request[4] = 0x21; request[5] = 0x12; request[6] = 0xA4; request[7] = 0x42; // Magic cookie
+        RandomNumberGenerator.Fill(request.AsSpan(8, 12));
+        try { await socket.SendToAsync(request, SocketFlags.None, stunServer, cancellationToken); }
+        catch (SocketException) { }
+    }
+}
+
+static async Task ListenForChatAsync(PeerConnectionCoordinator coordinator, Action<string>? onInviteCode, CancellationToken cancellationToken)
 {
     while (!cancellationToken.IsCancellationRequested)
     {
         string? command = await Console.In.ReadLineAsync(cancellationToken);
         if (command is null)
             return;
+        command = command.TrimStart('﻿');
+        if (onInviteCode is not null && command.StartsWith("PEER|", StringComparison.Ordinal) && command.Length <= 5000)
+        {
+            onInviteCode(command[5..]);
+            continue;
+        }
         if (!command.StartsWith("CHAT|", StringComparison.Ordinal) || command.Length > 6000)
             continue;
         byte[] payload;
@@ -423,7 +522,10 @@ static void PrintUsage()
 {
     Console.WriteLine("AstroLan.Daemon - signaling and UDP candidate diagnostic host");
     Console.WriteLine("Usage: AstroLan.Daemon --signal <ws[s]://host/signal> --network <id> --peer-id <number> [--nickname <name>] [--identity <file>] [--trust-store <file>] [--trust-peer <id>=<sha256>] [--tun-ip <ipv4/prefix> --peer-ip <id>=<ipv4> ...] [--discovery-port <udp-port> ...] [--stun <host-or-ip:port> ...] [--control-pipe <name>]");
-    Console.WriteLine("Set ASTROLAN_SIGNALING_TOKEN in the environment. STUN accepts DNS names or numeric IP endpoints.");
+    Console.WriteLine("   or: AstroLan.Daemon --direct --network <id> --peer-id <number> [...]   (serverless host: prints an invite code)");
+    Console.WriteLine("   or: AstroLan.Daemon --invite <ASTRO-code> --peer-id <number> [...]     (serverless guest: joins from a friend's code)");
+    Console.WriteLine("In serverless mode, write PEER|<code> to stdin to add a friend's reply code.");
+    Console.WriteLine("Set ASTROLAN_SIGNALING_TOKEN in the environment for signaling mode. STUN accepts DNS names or numeric IP endpoints.");
     Console.WriteLine("--tun-ip activates Wintun and requires Administrator rights. Configure a --peer-ip mapping for each remote peer.");
 }
 
@@ -454,11 +556,11 @@ sealed record StunServerEndpoint(string Host, int Port)
     }
 }
 
-sealed record Arguments(Uri SignalingUri, string NetworkId, ulong PeerId, StunServerEndpoint[] StunServers,
+sealed record Arguments(Uri? SignalingUri, string NetworkId, ulong PeerId, StunServerEndpoint[] StunServers,
     string? IdentityPath, string? TrustStorePath, PeerFingerprintPin[] TrustedPeers,
     IPAddress? LocalVirtualAddress, int VirtualPrefixLength,
     Dictionary<ulong, IPAddress> VirtualPeerAddresses, ushort[] DiscoveryUdpPorts, string? ControlPipeName,
-    string? AvatarFilePath, string Nickname, bool TrustNewRoomMembers)
+    string? AvatarFilePath, string Nickname, bool TrustNewRoomMembers, bool Direct, InviteCode? Invite, bool AutoVirtualAddresses)
 {
     public static bool TryParse(string[] args, out Arguments? result, out string? error)
     {
@@ -479,10 +581,33 @@ sealed record Arguments(Uri SignalingUri, string NetworkId, ulong PeerId, StunSe
         string? avatarFilePath = null;
         string nickname = "Player";
         bool trustNewRoomMembers = false;
+        bool direct = false;
+        bool autoVirtualAddresses = false;
+        InviteCode? invite = null;
 
         for (int index = 0; index < args.Length; index++)
         {
             string option = args[index];
+            if (option == "--direct")
+            {
+                direct = true;
+                continue;
+            }
+            if (option == "--invite")
+            {
+                if (++index >= args.Length)
+                {
+                    error = "--invite expects an invite code.";
+                    return false;
+                }
+                if (!InviteCode.TryDecode(args[index], out invite, out string? inviteError))
+                {
+                    error = inviteError;
+                    return false;
+                }
+                direct = true;
+                continue;
+            }
             if (option == "--trust-room-members")
             {
                 trustNewRoomMembers = true;
@@ -591,6 +716,9 @@ sealed record Arguments(Uri SignalingUri, string NetworkId, ulong PeerId, StunSe
                         return false;
                     }
                     break;
+                case "--tun-ip" when value.Equals("auto", StringComparison.OrdinalIgnoreCase):
+                    autoVirtualAddresses = true;
+                    break;
                 case "--tun-ip":
                     string[] addressParts = value.Split('/', 2);
                     if (addressParts.Length != 2 || !IPAddress.TryParse(addressParts[0], out localVirtualAddress) ||
@@ -618,7 +746,17 @@ sealed record Arguments(Uri SignalingUri, string NetworkId, ulong PeerId, StunSe
             }
         }
 
-        if (!Uri.TryCreate(signal, UriKind.Absolute, out Uri? uri) || uri.Scheme is not ("ws" or "wss"))
+        if (invite is not null)
+        {
+            if (network is not null && network != invite.NetworkId)
+            {
+                error = "--network does not match the invite code.";
+                return false;
+            }
+            network = invite.NetworkId;
+        }
+        Uri? uri = null;
+        if (!direct && (!Uri.TryCreate(signal, UriKind.Absolute, out uri) || uri.Scheme is not ("ws" or "wss")))
         {
             error = "--signal must be a ws or wss URL.";
             return false;
@@ -640,6 +778,12 @@ sealed record Arguments(Uri SignalingUri, string NetworkId, ulong PeerId, StunSe
             return false;
         }
 
+        if (autoVirtualAddresses)
+        {
+            // Every peer derives the same address for the same peer ID, so no --peer-ip mapping is needed.
+            localVirtualAddress = VirtualAddressPlan.ForPeer(peerId);
+            virtualPrefixLength = VirtualAddressPlan.PrefixLength;
+        }
         if (virtualPeerAddresses.Count > 0 && localVirtualAddress is null)
         {
             error = "--peer-ip requires --tun-ip to enable the virtual interface.";
@@ -667,7 +811,7 @@ sealed record Arguments(Uri SignalingUri, string NetworkId, ulong PeerId, StunSe
         }
 
         result = new Arguments(uri, network, peerId, stunServers.ToArray(), identityPath, trustStorePath,
-            trustedPeers.ToArray(), localVirtualAddress, virtualPrefixLength, virtualPeerAddresses, discoveryUdpPorts.ToArray(), controlPipeName, avatarFilePath, nickname, trustNewRoomMembers);
+            trustedPeers.ToArray(), localVirtualAddress, virtualPrefixLength, virtualPeerAddresses, discoveryUdpPorts.ToArray(), controlPipeName, avatarFilePath, nickname, trustNewRoomMembers, direct, invite, autoVirtualAddresses);
         return true;
     }
 }

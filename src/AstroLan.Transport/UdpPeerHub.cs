@@ -36,12 +36,13 @@ public sealed class UdpPeerHub : IAsyncDisposable
         AstroLan.Core.PeerHandshake handshake,
         ReadOnlySpan<byte> trustedRemoteIdentityPublicKey,
         Func<ReadOnlyMemory<byte>, ValueTask> onIpPacket,
-        Func<ReadOnlyMemory<byte>, ValueTask>? onApplicationMessage = null)
+        Func<ReadOnlyMemory<byte>, ValueTask>? onApplicationMessage = null,
+        Action? onRemoteRestarted = null)
     {
         ArgumentNullException.ThrowIfNull(remoteEndpoint);
         ObjectDisposedException.ThrowIf(Volatile.Read(ref _disposed) != 0, this);
         return new UdpPeerSession(_socket, remoteEndpoint, handshake, trustedRemoteIdentityPublicKey,
-            onIpPacket, ownsSocket: false, onApplicationMessage);
+            onIpPacket, ownsSocket: false, onApplicationMessage, onRemoteRestarted);
     }
 
     public void Start(CancellationToken lifetimeToken = default)

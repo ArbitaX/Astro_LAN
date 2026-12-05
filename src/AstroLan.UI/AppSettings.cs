@@ -14,8 +14,11 @@ internal sealed class AppSettings
     public ulong PeerId { get; set; }
     public string Nickname { get; set; } = "Player";
     public string Language { get; set; } = "en";
+    public string Theme { get; set; } = ThemeManager.Dark;
     public string? AvatarPngBase64 { get; set; }
     public bool TrustNewRoomMembers { get; set; } = true;
+    public bool UseInviteCodes { get; set; }
+    public bool AutoVirtualAddresses { get; set; } = true;
 
     public static AppSettings Load()
     {
@@ -30,6 +33,7 @@ internal sealed class AppSettings
                     if (!IsValidNickname(settings.Nickname))
                         settings.Nickname = "Player";
                     settings.Language = Localization.Normalize(settings.Language);
+                    settings.Theme = ThemeManager.Normalize(settings.Theme);
                     return settings;
                 }
             }
@@ -53,6 +57,7 @@ internal sealed class AppSettings
         if (!IsValidNickname(Nickname))
             throw new InvalidOperationException("Nickname must contain 1-24 characters and cannot contain control characters.");
         Language = Localization.Normalize(Language);
+        Theme = ThemeManager.Normalize(Theme);
 
         string path = GetPath();
         Directory.CreateDirectory(Path.GetDirectoryName(path)!);

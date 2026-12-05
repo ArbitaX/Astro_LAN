@@ -31,6 +31,9 @@ public sealed class UdpPeerSession : IAsyncDisposable
     private Task? _receiveTask;
     private Task? _keepAliveTask;
     private SecureDatagramProtector? _protector;
+    private readonly Action? _onRemoteRestarted;
+    private byte[]? _acceptedRemoteOffer;
+    private long _lastOfferReplyTicks;
     private int _started;
     private int _disposed;
 
@@ -41,7 +44,8 @@ public sealed class UdpPeerSession : IAsyncDisposable
         ReadOnlySpan<byte> trustedRemoteIdentityPublicKey,
         Func<ReadOnlyMemory<byte>, ValueTask> onIpPacket,
         bool ownsSocket = true,
-        Func<ReadOnlyMemory<byte>, ValueTask>? onApplicationMessage = null)
+        Func<ReadOnlyMemory<byte>, ValueTask>? onApplicationMessage = null,
+        Action? onRemoteRestarted = null)
     {
         ArgumentNullException.ThrowIfNull(socket);
         ArgumentNullException.ThrowIfNull(remoteEndpoint);
@@ -61,6 +65,7 @@ public sealed class UdpPeerSession : IAsyncDisposable
         _trustedRemoteIdentityPublicKey = trustedRemoteIdentityPublicKey.ToArray();
         _onIpPacket = onIpPacket;
         _onApplicationMessage = onApplicationMessage;
+        _onRemoteRestarted = onRemoteRestarted;
     }
 
     public bool IsEstablished => Volatile.Read(ref _protector) is not null;
@@ -359,19 +364,63 @@ public sealed class UdpPeerSession : IAsyncDisposable
         lock (_establishGate)
         {
             ObjectDisposedException.ThrowIf(Volatile.Read(ref _disposed) != 0, this);
-            if (IsEstablished || !PeerHandshakeOfferCodec.TryDecode(encoded, out PeerHandshakeOffer? remoteOffer) || remoteOffer is null)
-                return IsEstablished;
+            if (IsEstablished)
+            {
+                // The handshake is symmetric and each side stops sending offers once it is established.
+                // A repeated copy of the offer we accepted means the peer has not received ours yet: answer it.
+                if (_acceptedRemoteOffer is not null && encoded.SequenceEqual(_acceptedRemoteOffer))
+                {
+                    ReplyWithLocalOffer();
+                    return true;
+                }
+                // A different offer means the peer started a new handshake (its old attempt timed out),
+                // so the keys of this session are stale on its side.
+                if (PeerHandshakeOfferCodec.TryDecode(encoded, out _))
+                    _onRemoteRestarted?.Invoke();
+                return false;
+            }
+            if (!PeerHandshakeOfferCodec.TryDecode(encoded, out PeerHandshakeOffer? remoteOffer) || remoteOffer is null)
+                return false;
 
             try
             {
                 using PeerSessionKeys keys = _handshake.Complete(remoteOffer, _trustedRemoteIdentityPublicKey);
                 Volatile.Write(ref _protector, keys.CreateProtector());
+                _acceptedRemoteOffer = encoded.ToArray();
+                ReplyWithLocalOffer();
                 return true;
             }
             catch (CryptographicException)
             {
                 // Ignore unauthenticated offers. UDP retries or signaling can deliver another copy.
                 return false;
+            }
+        }
+    }
+
+    private void ReplyWithLocalOffer()
+    {
+        long now = Stopwatch.GetTimestamp();
+        long last = Interlocked.Read(ref _lastOfferReplyTicks);
+        if (last != 0 && Stopwatch.GetElapsedTime(last, now) < HandshakeRetryInterval)
+            return;
+        Interlocked.Exchange(ref _lastOfferReplyTicks, now);
+        byte[] offer = PeerHandshakeOfferCodec.Encode(_handshake.LocalOffer);
+        _ = SendOfferAsync(offer);
+
+        async Task SendOfferAsync(byte[] datagram)
+        {
+            try
+            {
+                await _socket.SendToAsync(datagram, SocketFlags.None, _remoteEndpoint, _shutdown.Token).ConfigureAwait(false);
+            }
+            catch (Exception exception) when (exception is SocketException or ObjectDisposedException or OperationCanceledException)
+            {
+                // Best effort: the peer retransmits its offer, which triggers another reply.
+            }
+            finally
+            {
+                CryptographicOperations.ZeroMemory(datagram);
             }
         }
     }
