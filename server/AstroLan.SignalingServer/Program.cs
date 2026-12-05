@@ -71,6 +71,16 @@ app.MapPost("/rooms/join", (HttpContext context, RoomCredentialRequest request) 
         ? Results.Ok(grant)
         : Results.BadRequest(new { error });
 }).RequireRateLimiting("room-auth");
+app.MapPost("/rooms/delete", async (HttpContext context, RoomDeleteRequest request) =>
+{
+    if (!IsCredentialsTransportSecure(context))
+        return Results.BadRequest(new { error = "HTTPS is required for room credentials outside localhost." });
+    if (!roomCredentialStore.TryDelete(request.NetworkId, request.OwnerToken, out string? error))
+        return Results.BadRequest(new { error });
+    if (rooms.TryRemove(request.NetworkId!, out NetworkRoom? room))
+        await room.CloseAllAsync();
+    return Results.Ok(new { deleted = true });
+}).RequireRateLimiting("room-auth");
 app.Map("/signal", HandleWebSocketAsync);
 app.Run();
 
@@ -463,7 +473,32 @@ sealed class NetworkRoom
             _peers.TryGetValue(peerId, out peer);
         return peer is null ? Task.CompletedTask : peer.SendAsync(message, cancellationToken);
     }
+
+    public async Task CloseAllAsync()
+    {
+        PeerConnection[] peers;
+        lock (_gate)
+        {
+            peers = _peers.Values.ToArray();
+            _peers.Clear();
+        }
+        await Task.WhenAll(peers.Select(static async peer =>
+        {
+            if (peer.Socket.State is not (WebSocketState.Open or WebSocketState.CloseReceived))
+                return;
+            try
+            {
+                using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(1));
+                await peer.Socket.CloseAsync(WebSocketCloseStatus.PolicyViolation,
+                    "Room owner deleted this room.", timeout.Token);
+            }
+            catch (OperationCanceledException) { }
+            catch (WebSocketException) { }
+        }));
+    }
 }
+
+sealed record RoomDeleteRequest(string? NetworkId, string? OwnerToken);
 
 static class SignalWire
 {

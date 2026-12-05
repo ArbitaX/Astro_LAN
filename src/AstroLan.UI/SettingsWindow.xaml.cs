@@ -8,21 +8,61 @@ namespace AstroLan.UI;
 
 public partial class SettingsWindow : Window
 {
+    private readonly string? _networkId;
+
     internal SettingsWindow(AppSettings settings, string? networkId)
     {
         InitializeComponent();
         DarkWindowChrome.Apply(this);
+        _networkId = networkId;
         SignalingAddressBox.Text = settings.SignalingAddress;
+        TrustRoomMembersCheckBox.IsChecked = settings.TrustNewRoomMembers;
         NicknameBox.Text = settings.Nickname;
         PeerIdBox.Text = settings.PeerId.ToString(CultureInfo.InvariantCulture);
-        NetworkIdBox.Text = networkId ?? "Join or create a room to assign one.";
+        LanguageBox.SelectedValue = Localization.Normalize(settings.Language);
+        ApplyLocalization(SelectedLanguage);
         AvatarPngBase64 = settings.AvatarPngBase64;
         UpdateAvatarPreview();
     }
 
     public string SignalingAddress => SignalingAddressBox.Text.Trim();
     public string Nickname => NicknameBox.Text.Trim();
+    public string SelectedLanguage => Localization.Normalize(LanguageBox.SelectedValue as string);
     public string? AvatarPngBase64 { get; private set; }
+    public bool TrustNewRoomMembers => TrustRoomMembersCheckBox.IsChecked == true;
+
+    private void LanguageBox_SelectionChanged(object sender, System.Windows.Controls.SelectionChangedEventArgs eventArgs)
+    {
+        if (IsInitialized && LanguageBox.SelectedValue is string language)
+            ApplyLocalization(language);
+    }
+
+    private void CloseWindowButton_Click(object sender, RoutedEventArgs eventArgs) => Close();
+
+    private void ApplyLocalization(string language)
+    {
+        string L(string key) => Localization.Get(key, language);
+        Title = L("WindowTitle");
+        SettingsTitleText.Text = L("Settings");
+        SettingsDescriptionText.Text = L("SettingsDescription");
+        LanguageLabel.Text = L("Language");
+        ((System.Windows.Controls.ComboBoxItem)LanguageBox.Items[0]).Content = L("English");
+        ((System.Windows.Controls.ComboBoxItem)LanguageBox.Items[1]).Content = L("Ukrainian");
+        NicknameLabel.Text = L("NicknameLabel");
+        AvatarLabel.Text = L("AvatarLabel");
+        ChooseImageButton.Content = L("ChooseImage");
+        DefaultAvatarButton.Content = L("Default");
+        AvatarHintText.Text = L("AvatarHint");
+        SignalingServerLabel.Text = L("SignalingServer");
+        SignalingHintText.Text = L("SignalingHint");
+        TrustRoomMembersCheckBox.Content = L("TrustRoomMembers");
+        PeerIdLabel.Text = L("PeerId");
+        AssignedNetworkLabel.Text = L("AssignedNetwork");
+        NetworkIdBox.Text = _networkId ?? L("JoinOrCreateHint");
+        CancelButton.Content = L("Cancel");
+        SaveButton.Content = L("Save");
+        CloseWindowButton.ToolTip = L("Close");
+    }
 
     private void ClearAvatarButton_Click(object sender, RoutedEventArgs eventArgs)
     {
@@ -34,7 +74,7 @@ public partial class SettingsWindow : Window
     {
         var dialog = new OpenFileDialog
         {
-            Title = "Choose your Astro LAN avatar",
+            Title = Localization.Get("ChooseAvatarTitle", SelectedLanguage),
             Filter = "Image files|*.png;*.jpg;*.jpeg;*.bmp|All files|*.*",
             CheckFileExists = true
         };
@@ -82,15 +122,15 @@ public partial class SettingsWindow : Window
     {
         if (!AppSettings.IsValidSignalingAddress(SignalingAddress))
         {
-            MessageBox.Show(this, "Enter a valid ws:// or wss:// signaling address.", "Astro LAN settings",
+            MessageBox.Show(this, Localization.Get("InvalidSignal", SelectedLanguage), Localization.Get("WindowTitle", SelectedLanguage),
                 MessageBoxButton.OK, MessageBoxImage.Warning);
             return;
         }
 
         if (!AppSettings.IsValidNickname(Nickname))
         {
-            MessageBox.Show(this, "Nickname must contain 1-24 characters and cannot contain control characters.",
-                "Astro LAN settings", MessageBoxButton.OK, MessageBoxImage.Warning);
+            MessageBox.Show(this, Localization.Get("InvalidNickname", SelectedLanguage), Localization.Get("WindowTitle", SelectedLanguage),
+                MessageBoxButton.OK, MessageBoxImage.Warning);
             return;
         }
 

@@ -11,4 +11,5 @@
   <Project Path="src/AstroLan.Daemon/AstroLan.Daemon.csproj" />
   <Project Path="src/AstroLan.Tun/AstroLan.Tun.csproj" />
   <Project Path="src/AstroLan.UI/AstroLan.UI.csproj" />
+  <Project Path="src/AstroLan.Updater/AstroLan.Updater.csproj" />
 </Solution>

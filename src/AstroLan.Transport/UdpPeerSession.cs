@@ -24,6 +24,7 @@ public sealed class UdpPeerSession : IAsyncDisposable
     private readonly PeerHandshake _handshake;
     private readonly byte[] _trustedRemoteIdentityPublicKey;
     private readonly Func<ReadOnlyMemory<byte>, ValueTask> _onIpPacket;
+    private readonly Func<ReadOnlyMemory<byte>, ValueTask>? _onApplicationMessage;
     private readonly object _establishGate = new();
     private readonly CancellationTokenSource _shutdown = new();
     private CancellationTokenSource? _connectionCancellation;
@@ -39,7 +40,8 @@ public sealed class UdpPeerSession : IAsyncDisposable
         PeerHandshake handshake,
         ReadOnlySpan<byte> trustedRemoteIdentityPublicKey,
         Func<ReadOnlyMemory<byte>, ValueTask> onIpPacket,
-        bool ownsSocket = true)
+        bool ownsSocket = true,
+        Func<ReadOnlyMemory<byte>, ValueTask>? onApplicationMessage = null)
     {
         ArgumentNullException.ThrowIfNull(socket);
         ArgumentNullException.ThrowIfNull(remoteEndpoint);
@@ -58,6 +60,7 @@ public sealed class UdpPeerSession : IAsyncDisposable
         _handshake = handshake;
         _trustedRemoteIdentityPublicKey = trustedRemoteIdentityPublicKey.ToArray();
         _onIpPacket = onIpPacket;
+        _onApplicationMessage = onApplicationMessage;
     }
 
     public bool IsEstablished => Volatile.Read(ref _protector) is not null;
@@ -189,6 +192,36 @@ public sealed class UdpPeerSession : IAsyncDisposable
         }
     }
 
+    /// <summary>Sends a small authenticated application message through the encrypted peer session.</summary>
+    public async ValueTask SendApplicationMessageAsync(ReadOnlyMemory<byte> message, CancellationToken cancellationToken = default)
+    {
+        ObjectDisposedException.ThrowIf(Volatile.Read(ref _disposed) != 0, this);
+        SecureDatagramProtector protector = Volatile.Read(ref _protector)
+            ?? throw new InvalidOperationException("Peer handshake has not completed.");
+        if (message.IsEmpty || message.Length > 4096)
+            throw new ArgumentOutOfRangeException(nameof(message), "Application messages must contain 1-4096 bytes.");
+
+        byte[] plaintext = ArrayPool<byte>.Shared.Rent(message.Length + 4);
+        byte[] datagram = ArrayPool<byte>.Shared.Rent(message.Length + 4 + SecureDatagramProtector.Overhead);
+        try
+        {
+            plaintext[0] = 0x41; plaintext[1] = 0x4c; plaintext[2] = 0x43; plaintext[3] = 1;
+            message.Span.CopyTo(plaintext.AsSpan(4));
+            int datagramLength = protector.Protect(plaintext.AsSpan(0, message.Length + 4), datagram);
+            int sent = await _socket.SendToAsync(datagram.AsMemory(0, datagramLength), SocketFlags.None,
+                _remoteEndpoint, cancellationToken).ConfigureAwait(false);
+            if (sent != datagramLength)
+                throw new SocketException((int)SocketError.MessageSize);
+        }
+        finally
+        {
+            CryptographicOperations.ZeroMemory(plaintext);
+            CryptographicOperations.ZeroMemory(datagram);
+            ArrayPool<byte>.Shared.Return(plaintext);
+            ArrayPool<byte>.Shared.Return(datagram);
+        }
+    }
+
     private async Task ReceiveLoopAsync(CancellationToken cancellationToken)
     {
         byte[] receiveBuffer = ArrayPool<byte>.Shared.Rent(ReceiveBufferSize);
@@ -258,6 +291,13 @@ public sealed class UdpPeerSession : IAsyncDisposable
             if (plaintextLength == 1 && plaintext[0] == 0)
                 return true;
             cancellationToken.ThrowIfCancellationRequested();
+            if (plaintextLength > 4 && plaintext[0] == 0x41 && plaintext[1] == 0x4c && plaintext[2] == 0x43 && plaintext[3] == 1)
+            {
+                if (_onApplicationMessage is null)
+                    return false;
+                await _onApplicationMessage(plaintext.AsMemory(4, plaintextLength - 4)).ConfigureAwait(false);
+                return true;
+            }
             await _onIpPacket(plaintext.AsMemory(0, plaintextLength)).ConfigureAwait(false);
             return true;
         }

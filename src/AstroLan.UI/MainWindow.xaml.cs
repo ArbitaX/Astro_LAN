@@ -12,20 +12,25 @@ using System.Text;
 using System.Windows;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
+using System.Windows.Input;
+using System.Security.Cryptography;
+using System.Text.Json.Serialization;
 
 namespace AstroLan.UI;
 
 public partial class MainWindow : Window
 {
-    private static readonly HttpClient RoomHttpClient = new() { Timeout = TimeSpan.FromSeconds(15) };
+    private static readonly HttpClient RoomHttpClient = new() { Timeout = TimeSpan.FromSeconds(90) };
     private AppSettings _settings = AppSettings.Load();
     private Process? _daemonProcess;
     private string? _controlPipeName;
     private RoomGrant? _roomGrant;
     private bool _allowClose;
     private bool _applyingRoomGrant;
+    private bool _roomRequestInProgress;
     private readonly ConcurrentQueue<string> _pendingLogLines = new();
     private readonly ObservableCollection<PeerAvatarEntry> _participants = [];
+    private readonly ObservableCollection<ChatMessageEntry> _chatMessages = [];
     private int _pendingLogCount;
     private int _logFlushScheduled;
 
@@ -34,8 +39,12 @@ public partial class MainWindow : Window
         InitializeComponent();
         DarkWindowChrome.Apply(this);
         ParticipantList.ItemsSource = _participants;
+        ChatMessagesList.ItemsSource = _chatMessages;
         OwnNicknameText.Text = _settings.Nickname;
+        ApplyLocalization();
         SetOwnAvatar(_settings.AvatarPngBase64);
+        LeftPanelScrollViewer.ScrollChanged += LeftPanelScrollViewer_ScrollChanged;
+        LeftPanelScrollViewer.Loaded += (_, _) => UpdateLeftScrollFade();
         RoomLoginBox.TextChanged += RoomContext_Changed;
         RoomPasswordBox.PasswordChanged += RoomContext_Changed;
     }
@@ -45,11 +54,12 @@ public partial class MainWindow : Window
         if (_applyingRoomGrant || _daemonProcess is { HasExited: false })
             return;
         CreatedRoomCredentialsPanel.Visibility = Visibility.Collapsed;
+        RoomEntryPanel.Visibility = Visibility.Visible;
         CreatedRoomPasswordBox.Clear();
         _roomGrant = null;
         StartButton.IsEnabled = false;
-        StatusText.Text = "Offline";
-        ConnectionStateText.Text = "Not connected";
+        StatusText.Text = L("Offline");
+        ConnectionStateText.Text = L("NotConnected");
     }
 
     private void SettingsButton_Click(object sender, RoutedEventArgs eventArgs)
@@ -64,27 +74,182 @@ public partial class MainWindow : Window
         bool serverChanged = !string.Equals(_settings.SignalingAddress, window.SignalingAddress, StringComparison.OrdinalIgnoreCase);
         _settings.SignalingAddress = window.SignalingAddress;
         _settings.Nickname = window.Nickname;
+        _settings.Language = window.SelectedLanguage;
         _settings.AvatarPngBase64 = window.AvatarPngBase64;
+        _settings.TrustNewRoomMembers = window.TrustNewRoomMembers;
         _settings.Save();
         OwnNicknameText.Text = _settings.Nickname;
+        ApplyLocalization();
         SetOwnAvatar(_settings.AvatarPngBase64);
         if (serverChanged)
         {
             _roomGrant = null;
-            ConnectionStateText.Text = "Not connected";
+            ConnectionStateText.Text = L("NotConnected");
             StartButton.IsEnabled = false;
-            StatusText.Text = "Offline";
+            StatusText.Text = L("Offline");
             AppendLog("Signaling server changed. Join or create the room again.");
         }
     }
+
+    private async void CheckUpdatesButton_Click(object sender, RoutedEventArgs eventArgs)
+    {
+        CheckUpdatesButton.IsEnabled = false;
+        CheckUpdatesButton.Content = L("CheckingUpdates");
+        try
+        {
+            using var client = new HttpClient { Timeout = TimeSpan.FromMinutes(3) };
+            client.DefaultRequestHeaders.UserAgent.ParseAdd("AstroLan-Updater/1.0");
+            client.DefaultRequestHeaders.Accept.ParseAdd("application/vnd.github+json");
+            using HttpResponseMessage response = await client.GetAsync("https://api.github.com/repos/ArbitaX/Astrolan/releases/latest");
+            if (response.StatusCode == HttpStatusCode.NotFound)
+            {
+                MessageBox.Show(this, L("UpdateNoReleases"), L("UpdateTitle"), MessageBoxButton.OK, MessageBoxImage.Information);
+                return;
+            }
+            response.EnsureSuccessStatusCode();
+            GithubRelease? release = await response.Content.ReadFromJsonAsync<GithubRelease>();
+            GithubAsset? asset = release?.Assets?.FirstOrDefault(item => item.Name == "AstroLan-win-x64.zip");
+            string? tagVersionText = release?.TagName.TrimStart('v', 'V').Split('-', 2)[0];
+            if (release is null || asset is null || !Version.TryParse(tagVersionText, out Version? parsedLatest))
+                throw new InvalidDataException(L("UpdateMissingAsset"));
+
+            Version latest = NormalizeVersion(parsedLatest);
+            Version current = NormalizeVersion(typeof(MainWindow).Assembly.GetName().Version ?? new Version(0, 0, 0, 0));
+            string currentDisplay = FormatVersion(current);
+            string latestDisplay = FormatVersion(latest);
+            if (latest <= current)
+            {
+                MessageBox.Show(this, string.Format(CultureInfo.CurrentCulture, L("UpdateUpToDate"), currentDisplay),
+                    L("UpdateTitle"), MessageBoxButton.OK, MessageBoxImage.Information);
+                return;
+            }
+            if (_daemonProcess is { HasExited: false })
+            {
+                MessageBox.Show(this, L("UpdateStopNetwork"), L("UpdateTitle"), MessageBoxButton.OK, MessageBoxImage.Warning);
+                return;
+            }
+
+            byte[]? expectedHash = await ResolveExpectedSha256Async(client, release.Assets, asset);
+            if (expectedHash is null)
+                throw new InvalidDataException(L("UpdateMissingDigest"));
+
+            if (MessageBox.Show(this,
+                    string.Format(CultureInfo.CurrentCulture, L("UpdateAvailablePrompt"), latestDisplay, currentDisplay),
+                    L("UpdateTitle"), MessageBoxButton.YesNo, MessageBoxImage.Question) != MessageBoxResult.Yes)
+                return;
+
+            CheckUpdatesButton.Content = L("DownloadingUpdate");
+            string updateRoot = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "AstroLan", "updates");
+            Directory.CreateDirectory(updateRoot);
+            string packagePath = Path.Combine(updateRoot, "AstroLan-win-x64.zip");
+            using (HttpResponseMessage packageResponse = await client.GetAsync(asset.BrowserDownloadUrl, HttpCompletionOption.ResponseHeadersRead))
+            {
+                packageResponse.EnsureSuccessStatusCode();
+                await using FileStream output = File.Create(packagePath);
+                await packageResponse.Content.CopyToAsync(output);
+            }
+            byte[] actualHash;
+            await using (FileStream packageStream = File.OpenRead(packagePath))
+                actualHash = await SHA256.HashDataAsync(packageStream);
+            if (!CryptographicOperations.FixedTimeEquals(actualHash, expectedHash))
+                throw new InvalidDataException(L("UpdateHashMismatch"));
+
+            string updaterSource = Path.Combine(AppContext.BaseDirectory, "AstroLan.Updater.exe");
+            if (!File.Exists(updaterSource))
+                throw new FileNotFoundException(L("UpdateMissingUpdater"), updaterSource);
+            string updaterDirectory = Path.Combine(updateRoot, "runner");
+            Directory.CreateDirectory(updaterDirectory);
+            foreach (string file in Directory.EnumerateFiles(AppContext.BaseDirectory))
+                if (Path.GetFileName(file).StartsWith("AstroLan.Updater", StringComparison.OrdinalIgnoreCase))
+                    File.Copy(file, Path.Combine(updaterDirectory, Path.GetFileName(file)), overwrite: true);
+
+            string targetDirectory = AppContext.BaseDirectory.TrimEnd(Path.DirectorySeparatorChar);
+            // Installed under Program Files the updater must replace a protected folder, so ask for UAC there.
+            bool needsElevation = !CanWriteToDirectory(Path.GetDirectoryName(targetDirectory) ?? targetDirectory);
+            var updater = new ProcessStartInfo(Path.Combine(updaterDirectory, "AstroLan.Updater.exe"))
+            {
+                UseShellExecute = needsElevation,
+                Verb = needsElevation ? "runas" : string.Empty
+            };
+            updater.ArgumentList.Add("--package"); updater.ArgumentList.Add(packagePath);
+            updater.ArgumentList.Add("--target"); updater.ArgumentList.Add(targetDirectory);
+            updater.ArgumentList.Add("--wait-pid"); updater.ArgumentList.Add(Environment.ProcessId.ToString(CultureInfo.InvariantCulture));
+            updater.ArgumentList.Add("--restart"); updater.ArgumentList.Add(Path.Combine(AppContext.BaseDirectory, "AstroLan.UI.exe"));
+            Process.Start(updater);
+            _allowClose = true;
+            Close();
+        }
+        catch (Exception exception) when (exception is HttpRequestException or IOException or UnauthorizedAccessException or InvalidDataException or FormatException or System.Text.Json.JsonException or System.ComponentModel.Win32Exception)
+        {
+            MessageBox.Show(this, string.Format(CultureInfo.CurrentCulture, L("UpdateFailed"), exception.Message),
+                L("UpdateTitle"), MessageBoxButton.OK, MessageBoxImage.Error);
+        }
+        finally
+        {
+            if (!_allowClose)
+            {
+                CheckUpdatesButton.Content = L("CheckUpdates");
+                CheckUpdatesButton.IsEnabled = true;
+            }
+        }
+    }
+
+    private static async Task<byte[]?> ResolveExpectedSha256Async(HttpClient client, GithubAsset[]? assets, GithubAsset zipAsset)
+    {
+        if (!string.IsNullOrWhiteSpace(zipAsset.Digest) && zipAsset.Digest.StartsWith("sha256:", StringComparison.OrdinalIgnoreCase))
+        {
+            byte[] parsed = Convert.FromHexString(zipAsset.Digest[7..].Trim());
+            return parsed.Length == 32 ? parsed : null;
+        }
+
+        GithubAsset? checksumAsset = assets?.FirstOrDefault(item => item.Name == "AstroLan-win-x64.zip.sha256");
+        if (checksumAsset is null)
+            return null;
+
+        string checksumText = await client.GetStringAsync(checksumAsset.BrowserDownloadUrl);
+        string hexToken = checksumText.Trim().Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries).FirstOrDefault() ?? string.Empty;
+        if (hexToken.Length != 64)
+            return null;
+        return Convert.FromHexString(hexToken);
+    }
+
+    private static bool CanWriteToDirectory(string directory)
+    {
+        string probe = Path.Combine(directory, ".astrolan-write-test-" + Guid.NewGuid().ToString("N"));
+        try
+        {
+            using (File.Create(probe, 1, FileOptions.DeleteOnClose)) { }
+            return true;
+        }
+        catch (Exception ex) when (ex is UnauthorizedAccessException or IOException)
+        {
+            return false;
+        }
+    }
+
+    private static Version NormalizeVersion(Version version) => new(
+        Math.Max(0, version.Major),
+        Math.Max(0, version.Minor),
+        Math.Max(0, version.Build),
+        Math.Max(0, version.Revision));
+
+    private static string FormatVersion(Version version) => version.Revision > 0
+        ? $"{version.Major}.{version.Minor}.{version.Build}.{version.Revision}"
+        : $"{version.Major}.{version.Minor}.{version.Build}";
+
+    private sealed record GithubRelease([property: JsonPropertyName("tag_name")] string TagName, GithubAsset[]? Assets);
+    private sealed record GithubAsset(string Name, [property: JsonPropertyName("browser_download_url")] string BrowserDownloadUrl, string? Digest);
 
     private async void CreateRoomButton_Click(object sender, RoutedEventArgs eventArgs) => await RequestRoomAsync(create: true);
     private async void JoinRoomButton_Click(object sender, RoutedEventArgs eventArgs) => await RequestRoomAsync(create: false);
 
     private async Task RequestRoomAsync(bool create)
     {
-        if (_daemonProcess is { HasExited: false })
+        if (_roomRequestInProgress || _daemonProcess is { HasExited: false })
             return;
+        _roomRequestInProgress = true;
+        CreateRoomButton.IsEnabled = false;
+        JoinRoomButton.IsEnabled = false;
         try
         {
             Uri endpoint = BuildRoomApiUri(create ? "/rooms/create" : "/rooms/join");
@@ -111,6 +276,7 @@ public partial class MainWindow : Window
                 _roomGrant = grant;
                 RoomPasswordBox.Clear();
                 CreatedRoomCredentialsPanel.Visibility = create ? Visibility.Visible : Visibility.Collapsed;
+                RoomEntryPanel.Visibility = create ? Visibility.Collapsed : Visibility.Visible;
                 CreatedRoomLoginBox.Text = create ? request.Login : string.Empty;
                 CreatedRoomPasswordBox.Text = create ? request.Password : string.Empty;
             }
@@ -119,21 +285,90 @@ public partial class MainWindow : Window
                 _applyingRoomGrant = false;
             }
             StartButton.IsEnabled = true;
-            StatusText.Text = "Room ready";
-        ConnectionStateText.Text = "Room ready";
+            StatusText.Text = L("RoomReady");
+            ConnectionStateText.Text = L("RoomReady");
             AppendLog(create ? "Room created. Share its login and password with invited peers." : "Joined room successfully.");
             AppendLog($"Assigned Network ID: {grant.NetworkId}");
         }
         catch (Exception exception) when (exception is HttpRequestException or OperationCanceledException or IOException or InvalidOperationException or ArgumentException or System.Text.Json.JsonException or UriFormatException)
         {
-            AppendLog($"Room request failed: {exception.Message}", isError: true);
-            await ShowErrorAsync(exception.Message);
+            string detail = exception is OperationCanceledException
+                ? create
+                    ? "The room request timed out. The server may still have created the room; if this login is now in use, join with the same login and password instead of creating it again."
+                    : "The room request timed out while the signaling server was waking up. Wait a little, then try joining again."
+                : exception.Message;
+            AppendLog($"Room request failed: {detail}", isError: true);
+            await ShowErrorAsync(detail);
+        }
+        finally
+        {
+            _roomRequestInProgress = false;
+            bool available = _daemonProcess is not { HasExited: false };
+            CreateRoomButton.IsEnabled = available;
+            JoinRoomButton.IsEnabled = available;
         }
     }
 
     private void CopyRoomLoginButton_Click(object sender, RoutedEventArgs eventArgs) => CopyRoomCredential(CreatedRoomLoginBox.Text, "Room login");
 
     private void CopyRoomPasswordButton_Click(object sender, RoutedEventArgs eventArgs) => CopyRoomCredential(CreatedRoomPasswordBox.Text, "Room password");
+
+    private async void ChangeRoomButton_Click(object sender, RoutedEventArgs eventArgs)
+    {
+        ChangeRoomButton.IsEnabled = false;
+        try
+        {
+            if (_daemonProcess is { HasExited: false })
+            {
+                await StopDaemonAsync();
+                if (_daemonProcess is { HasExited: false })
+                {
+                    AppendLog("Room was not changed because the current network is still running.", isError: true);
+                    return;
+                }
+            }
+
+            if (_roomGrant is { OwnerToken.Length: > 0 } grant)
+            {
+                using HttpResponseMessage response = await RoomHttpClient.PostAsJsonAsync(
+                    BuildRoomApiUri("/rooms/delete"), new RoomDeleteRequest(grant.NetworkId, grant.OwnerToken));
+                if (!response.IsSuccessStatusCode)
+                {
+                    RoomApiError? apiError = await response.Content.ReadFromJsonAsync<RoomApiError>();
+                    throw new InvalidOperationException(apiError?.Error ??
+                        $"Signaling server could not delete the room (HTTP {(int)response.StatusCode}). Deploy the updated signaling server and try again.");
+                }
+                AppendLog("Room deleted from the signaling server.");
+            }
+            else if (_roomGrant is not null)
+            {
+                AppendLog("This room has no owner deletion token. Its login remains registered on the signaling server.", isError: true);
+            }
+
+            _applyingRoomGrant = true;
+            try
+            {
+                RoomLoginBox.Clear();
+                RoomPasswordBox.Clear();
+                CreatedRoomLoginBox.Clear();
+                CreatedRoomPasswordBox.Clear();
+                _roomGrant = null;
+                CreatedRoomCredentialsPanel.Visibility = Visibility.Collapsed;
+                RoomEntryPanel.Visibility = Visibility.Visible;
+                _chatMessages.Clear();
+                StartButton.IsEnabled = false;
+                StatusText.Text = L("Offline");
+                ConnectionStateText.Text = L("NotConnected");
+            }
+            finally { _applyingRoomGrant = false; }
+        }
+        catch (Exception exception) when (exception is HttpRequestException or OperationCanceledException or IOException or InvalidOperationException or System.Text.Json.JsonException)
+        {
+            AppendLog($"Could not change room: {exception.Message}", isError: true);
+            await ShowErrorAsync(exception.Message);
+        }
+        finally { ChangeRoomButton.IsEnabled = true; }
+    }
 
     private void CopyRoomCredential(string value, string description)
     {
@@ -184,7 +419,7 @@ public partial class MainWindow : Window
             var process = new Process { StartInfo = startInfo, EnableRaisingEvents = true };
             process.OutputDataReceived += (_, args) =>
             {
-                if (!TryHandlePeerProfile(args.Data) && !TryHandlePeerAvatar(args.Data) && !TryHandlePeerLeft(args.Data))
+                if (!TryHandleChatMessage(args.Data) && !TryHandleChatStatus(args.Data) && !TryHandlePeerProfile(args.Data) && !TryHandlePeerAvatar(args.Data) && !TryHandlePeerLeft(args.Data))
                     AppendLog(args.Data);
             };
             process.ErrorDataReceived += (_, args) => AppendLog(args.Data, isError: true);
@@ -229,12 +464,15 @@ public partial class MainWindow : Window
             UseShellExecute = false,
             CreateNoWindow = true,
             RedirectStandardOutput = true,
-            RedirectStandardError = true
+            RedirectStandardError = true,
+            RedirectStandardInput = true
         };
         Add(startInfo, "--signal", signal);
         Add(startInfo, "--network", _roomGrant.NetworkId);
         Add(startInfo, "--peer-id", _settings.PeerId.ToString(CultureInfo.InvariantCulture));
         Add(startInfo, "--nickname", _settings.Nickname);
+        if (_settings.TrustNewRoomMembers)
+            startInfo.ArgumentList.Add("--trust-room-members");
         startInfo.Environment["ASTROLAN_SIGNALING_TOKEN"] = _roomGrant.JoinToken;
 
         foreach (string line in Lines(TrustedPeersBox.Text))
@@ -297,7 +535,7 @@ public partial class MainWindow : Window
             return;
 
         StopButton.IsEnabled = false;
-        StatusText.Text = "Stopping";
+        StatusText.Text = L("Stopping");
         try
         {
             await using var pipe = new NamedPipeClientStream(".", pipeName, PipeDirection.Out,
@@ -306,8 +544,18 @@ public partial class MainWindow : Window
             await pipe.ConnectAsync(timeout.Token);
             await using var writer = new StreamWriter(pipe) { AutoFlush = true };
             await writer.WriteLineAsync("STOP");
-            using var exitTimeout = new CancellationTokenSource(TimeSpan.FromSeconds(12));
-            await process.WaitForExitAsync(exitTimeout.Token);
+            using (var exitTimeout = new CancellationTokenSource(TimeSpan.FromSeconds(12)))
+            {
+                try { await process.WaitForExitAsync(exitTimeout.Token); }
+                catch (OperationCanceledException) when (!process.HasExited)
+                {
+                    AppendLog("Daemon did not stop in time; forcing the process to close.", isError: true);
+                    try { process.Kill(entireProcessTree: true); }
+                    catch (InvalidOperationException) { }
+                    using var forcedExitTimeout = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+                    await process.WaitForExitAsync(forcedExitTimeout.Token);
+                }
+            }
             AppendLog("Daemon stopped cleanly.");
         }
         catch (OperationCanceledException)
@@ -351,8 +599,21 @@ public partial class MainWindow : Window
         SettingsButton.IsEnabled = !running;
         RoomLoginBox.IsReadOnly = running;
         RoomPasswordBox.IsEnabled = !running;
-        StatusText.Text = status;
-        ConnectionStateText.Text = status;
+        ChatInputBox.IsEnabled = running;
+        ChatSendButton.IsEnabled = running;
+        ChatPlaceholderText.Visibility = ChatInputBox.Text.Length == 0 ? Visibility.Visible : Visibility.Collapsed;
+        string localizedStatus = status switch
+        {
+            "Offline" => L("Offline"),
+            "Starting" => L("Starting"),
+            "Stopping" => L("Stopping"),
+            "Online" => L("Online"),
+            "Connected" => L("Connected"),
+            "Room ready" => L("RoomReady"),
+            _ => status
+        };
+        StatusText.Text = localizedStatus;
+        ConnectionStateText.Text = localizedStatus;
         StatusDot.Fill = running ? new SolidColorBrush(Color.FromRgb(69, 210, 145)) : new SolidColorBrush(Color.FromRgb(119, 131, 154));
     }
 
@@ -384,6 +645,87 @@ public partial class MainWindow : Window
         BitmapSource? avatar = CreateAvatarSource(value[(separator + 1)..]);
         Dispatcher.BeginInvoke(new Action(() => AddOrReplaceParticipant(peerId, $"Peer {peerId}", avatar)));
         return true;
+    }
+
+    private bool TryHandleChatMessage(string? line)
+    {
+        const string prefix = "Chat message: ";
+        if (line is null || !line.StartsWith(prefix, StringComparison.Ordinal))
+            return false;
+        string[] parts = line[prefix.Length..].Split('|', 3);
+        if (parts.Length != 3 || !ulong.TryParse(parts[0], NumberStyles.None, CultureInfo.InvariantCulture, out ulong peerId))
+            return true;
+        try
+        {
+            string nickname = Encoding.UTF8.GetString(Convert.FromBase64String(parts[1]));
+            string message = Encoding.UTF8.GetString(Convert.FromBase64String(parts[2]));
+            if (!AppSettings.IsValidNickname(nickname) || message.Length is 0 or > 2000 || message.Any(static character =>
+                    char.IsControl(character) && character is not ('\n' or '\r' or '\t')))
+                return true;
+            Dispatcher.BeginInvoke(new Action(() => AddChatMessage(nickname, message, isOwn: false)));
+        }
+        catch (FormatException)
+        {
+            AppendLog($"Received an invalid chat message from peer {peerId}.", isError: true);
+        }
+        return true;
+    }
+
+    private bool TryHandleChatStatus(string? line)
+    {
+        const string prefix = "Chat status: ";
+        if (line is null || !line.StartsWith(prefix, StringComparison.Ordinal))
+            return false;
+        AppendLog(line, isError: true);
+        Dispatcher.BeginInvoke(new Action(() => AddChatMessage(L("ChatSystemSender"), L("ChatNoConnectedPeer"), isOwn: false)));
+        return true;
+    }
+
+    private async void ChatSendButton_Click(object sender, RoutedEventArgs eventArgs) => await SendChatMessageAsync();
+
+    private void ChatInputBox_TextChanged(object sender, System.Windows.Controls.TextChangedEventArgs eventArgs) =>
+        ChatPlaceholderText.Visibility = ChatInputBox.Text.Length == 0 ? Visibility.Visible : Visibility.Collapsed;
+
+    private async void ChatInputBox_PreviewKeyDown(object sender, KeyEventArgs eventArgs)
+    {
+        if (eventArgs.Key == Key.Enter && Keyboard.Modifiers != ModifierKeys.Shift)
+        {
+            eventArgs.Handled = true;
+            await SendChatMessageAsync();
+        }
+    }
+
+    private async Task SendChatMessageAsync()
+    {
+        string text = ChatInputBox.Text.Trim();
+        if (text.Length == 0 || text.Length > 2000 || text.Any(static character =>
+                char.IsControl(character) && character is not ('\n' or '\r' or '\t')) || _daemonProcess is not { HasExited: false } process)
+            return;
+        byte[] payload = Encoding.UTF8.GetBytes($"{_settings.Nickname}\n{text}");
+        try
+        {
+            if (payload.Length > 4096)
+            {
+                await ShowErrorAsync(L("ChatMessageTooLong"));
+                return;
+            }
+            await process.StandardInput.WriteLineAsync($"CHAT|{Convert.ToBase64String(payload)}");
+            AddChatMessage(_settings.Nickname, text, isOwn: true);
+            ChatInputBox.Clear();
+        }
+        catch (Exception exception) when (exception is IOException or InvalidOperationException or ObjectDisposedException)
+        {
+            AppendLog($"Could not send chat message to the network process: {exception.Message}", isError: true);
+        }
+        finally { System.Security.Cryptography.CryptographicOperations.ZeroMemory(payload); }
+    }
+
+    private void AddChatMessage(string sender, string text, bool isOwn)
+    {
+        _chatMessages.Add(new ChatMessageEntry(sender, text, isOwn));
+        while (_chatMessages.Count > 300)
+            _chatMessages.RemoveAt(0);
+        ChatMessagesScrollViewer.ScrollToEnd();
     }
 
     private bool TryHandlePeerProfile(string? line)
@@ -440,7 +782,94 @@ public partial class MainWindow : Window
         UpdateParticipantCount();
     }
 
-    private void UpdateParticipantCount() => ParticipantCountText.Text = $"ROOM MEMBERS · {_participants.Count}";
+    private void UpdateParticipantCount() => ParticipantCountText.Text = string.Format(
+        CultureInfo.CurrentCulture, L("RoomMembers"), _participants.Count);
+
+    private void LeftPanelScrollViewer_ScrollChanged(object sender, System.Windows.Controls.ScrollChangedEventArgs eventArgs) =>
+        UpdateLeftScrollFade();
+
+    private void UpdateLeftScrollFade()
+    {
+        double viewportHeight = LeftPanelScrollViewer.ViewportHeight;
+        if (viewportHeight <= 0)
+            return;
+
+        bool canScroll = LeftPanelScrollViewer.ScrollableHeight > 1;
+        bool fadeTop = canScroll && LeftPanelScrollViewer.VerticalOffset > 1;
+        bool fadeBottom = canScroll && LeftPanelScrollViewer.VerticalOffset < LeftPanelScrollViewer.ScrollableHeight - 1;
+        if (!fadeTop && !fadeBottom)
+        {
+            LeftPanelScrollViewer.OpacityMask = null;
+            return;
+        }
+
+        double edge = Math.Min(16 / viewportHeight, 0.12);
+        var mask = new LinearGradientBrush { StartPoint = new Point(0, 0), EndPoint = new Point(0, 1) };
+        mask.GradientStops.Add(new GradientStop(fadeTop ? Colors.Transparent : Colors.White, 0));
+        mask.GradientStops.Add(new GradientStop(Colors.White, fadeTop ? edge : 0));
+        mask.GradientStops.Add(new GradientStop(Colors.White, fadeBottom ? 1 - edge : 1));
+        mask.GradientStops.Add(new GradientStop(fadeBottom ? Colors.Transparent : Colors.White, 1));
+        LeftPanelScrollViewer.OpacityMask = mask;
+    }
+
+    private string L(string key) => Localization.Get(key, _settings.Language);
+
+    private void ApplyLocalization()
+    {
+        SettingsButton.Content = $"⚙  {L("Settings")}";
+        CheckUpdatesButton.Content = L("CheckUpdates");
+        MinimizeWindowButton.ToolTip = L("Minimize");
+        MaximizeWindowButton.ToolTip = L("Maximize");
+        CloseWindowButton.ToolTip = L("Close");
+        NetworkSubtitleText.Text = L("NetworkSubtitle");
+        ConnectionLabelText.Text = L("Connection");
+        SessionLabelText.Text = L("Session");
+        PingLabelText.Text = L("Ping");
+        JoinRoomTitleText.Text = L("JoinRoom");
+        RoomHintText.Text = L("RoomHint");
+        RoomLoginLabelText.Text = L("RoomLogin");
+        RoomPasswordLabelText.Text = L("RoomPasswordMinimum");
+        JoinRoomButton.Content = L("JoinButton");
+        CreateRoomButton.Content = L("CreateRoom");
+        CreatedRoomTitleText.Text = L("CreatedRoomTitle");
+        ChangeRoomButton.Content = L("ChangeRoom");
+        CreatedLoginLabelText.Text = L("RoomLogin");
+        CreatedPasswordLabelText.Text = L("RoomPassword");
+        CopyRoomLoginButton.Content = L("Copy");
+        CopyRoomPasswordButton.Content = L("Copy");
+        VirtualAdapterTitleText.Text = L("VirtualAdapter");
+        TunCheckBox.Content = L("EnableWintun");
+        LocalAddressLabelText.Text = L("LocalAddress");
+        PeerAddressesLabelText.Text = L("PeerAddresses");
+        GamePortsLabelText.Text = L("GamePorts");
+        SecurityExpander.Header = L("AdvancedSecurity");
+        TrustedOnlyText.Text = L("TrustedOnly");
+        TrustedPeersLabelText.Text = L("TrustedPeers");
+        StunServersLabelText.Text = L("StunServers");
+        RoomChatTitleText.Text = L("RoomChat");
+        RoomChatSubtitleText.Text = L("PrivateParty");
+        MessagingSoonText.Text = L("ChatReady");
+        ChatPlaceholderText.Text = L("ChatPlaceholder");
+        RoomReadyTitleText.Text = L("RoomReadyTitle");
+        RoomReadyDescriptionText.Text = L("RoomReadyDescription");
+        ChatUnavailableText.Text = L("ChatUnavailable");
+        ConnectionActivityExpander.Header = L("ConnectionActivity");
+        VerifyFingerprintsText.Text = L("VerifyFingerprints");
+        StartButton.Content = L("StartNetwork");
+        StopButton.Content = L("Stop");
+        UpdateParticipantCount();
+        if (_daemonProcess is not { HasExited: false })
+        {
+            string current = StatusText.Text;
+            StatusText.Text = current switch
+            {
+                "Offline" or "Не в мережі" => L("Offline"),
+                "Room ready" or "Кімната готова" => L("RoomReady"),
+                _ => current
+            };
+            ConnectionStateText.Text = StatusText.Text == L("RoomReady") ? L("RoomReady") : L("NotConnected");
+        }
+    }
 
     private void SetOwnAvatar(string? encodedAvatar)
     {
@@ -516,13 +945,13 @@ public partial class MainWindow : Window
 
         if (signalingConnected)
         {
-            StatusText.Text = "Online";
-            ConnectionStateText.Text = "Online";
+            StatusText.Text = L("Online");
+            ConnectionStateText.Text = L("Online");
         }
         if (peerConnected)
         {
-            StatusText.Text = "Connected";
-            ConnectionStateText.Text = "Connected";
+            StatusText.Text = L("Connected");
+            ConnectionStateText.Text = L("Connected");
         }
 
         Interlocked.Exchange(ref _logFlushScheduled, 0);
@@ -588,11 +1017,13 @@ public partial class MainWindow : Window
     }
 
     private sealed record RoomCredentialRequest(string Login, string Password);
-    private sealed record RoomGrant(string NetworkId, string JoinToken);
+    private sealed record RoomGrant(string NetworkId, string JoinToken, string? OwnerToken = null);
+    private sealed record RoomDeleteRequest(string NetworkId, string OwnerToken);
     private sealed record RoomApiError(string? Error);
     private sealed record PeerAvatarEntry(ulong PeerId, string Nickname, BitmapSource? Avatar)
     {
         public string Label => Nickname;
         public string Initial => Nickname.Length == 0 ? "?" : Nickname[..1].ToUpperInvariant();
     }
+    private sealed record ChatMessageEntry(string Sender, string Text, bool IsOwn);
 }

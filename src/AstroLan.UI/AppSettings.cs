@@ -13,7 +13,9 @@ internal sealed class AppSettings
     public string SignalingAddress { get; set; } = "ws://localhost:5080/signal";
     public ulong PeerId { get; set; }
     public string Nickname { get; set; } = "Player";
+    public string Language { get; set; } = "en";
     public string? AvatarPngBase64 { get; set; }
+    public bool TrustNewRoomMembers { get; set; } = true;
 
     public static AppSettings Load()
     {
@@ -27,6 +29,7 @@ internal sealed class AppSettings
                 {
                     if (!IsValidNickname(settings.Nickname))
                         settings.Nickname = "Player";
+                    settings.Language = Localization.Normalize(settings.Language);
                     return settings;
                 }
             }
@@ -49,6 +52,7 @@ internal sealed class AppSettings
             throw new InvalidOperationException("Peer ID cannot be zero.");
         if (!IsValidNickname(Nickname))
             throw new InvalidOperationException("Nickname must contain 1-24 characters and cannot contain control characters.");
+        Language = Localization.Normalize(Language);
 
         string path = GetPath();
         Directory.CreateDirectory(Path.GetDirectoryName(path)!);

@@ -6,3 +6,5 @@
 **/obj
 .wintun-download
 x64
+publish
+installer

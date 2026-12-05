@@ -1,4 +1,4 @@
-<Window x:Class="AstroLan.UI.MainWindow"
+﻿<Window x:Class="AstroLan.UI.MainWindow"
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:shell="clr-namespace:System.Windows.Shell;assembly=PresentationFramework"
@@ -52,11 +52,13 @@
                 </Border>
                 <StackPanel VerticalAlignment="Center">
                     <TextBlock Text="ASTRO LAN" FontSize="22" FontWeight="Bold" />
-                    <TextBlock Text="Your private gaming network" Foreground="{StaticResource MutedText}" FontSize="12" Margin="0,2,0,0" />
+                    <TextBlock x:Name="NetworkSubtitleText" Text="Your private gaming network" Foreground="{StaticResource MutedText}" FontSize="12" Margin="0,2,0,0" />
                     <TextBlock x:Name="OwnNicknameText" Text="Player" Foreground="#AFC1FF" FontSize="11" Margin="0,2,0,0" />
                 </StackPanel>
             </StackPanel>
             <StackPanel HorizontalAlignment="Right" VerticalAlignment="Center" Orientation="Horizontal">
+                <Button x:Name="CheckUpdatesButton" Content="Check updates" Click="CheckUpdatesButton_Click"
+                        Padding="12,9" Margin="0,0,10,0" Background="#1A263B" />
                 <Button x:Name="SettingsButton" Content="⚙  Settings" Click="SettingsButton_Click"
                         Padding="14,9" Margin="0,0,12,0" Background="#1A263B" />
                 <Border Background="#17283A" CornerRadius="16" Padding="13,8">
@@ -75,7 +77,8 @@
                 <ColumnDefinition Width="*" />
             </Grid.ColumnDefinitions>
 
-            <ScrollViewer Grid.Column="0" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+            <ScrollViewer x:Name="LeftPanelScrollViewer" Grid.Column="0" VerticalScrollBarVisibility="Auto"
+                          HorizontalScrollBarVisibility="Disabled">
                 <StackPanel>
                     <Border Background="{StaticResource PanelBackground}" CornerRadius="18" Padding="18" Margin="0,0,0,14">
                         <Grid Height="166">
@@ -85,17 +88,17 @@
                                 <Ellipse.RenderTransform><RotateTransform Angle="-90" /></Ellipse.RenderTransform>
                             </Ellipse>
                             <StackPanel HorizontalAlignment="Center" VerticalAlignment="Center">
-                                <TextBlock Text="CONNECTION" Foreground="{StaticResource MutedText}" FontSize="10"
+                                <TextBlock x:Name="ConnectionLabelText" Text="CONNECTION" Foreground="{StaticResource MutedText}" FontSize="10"
                                            FontWeight="SemiBold" HorizontalAlignment="Center" />
                                 <TextBlock Text="●" Foreground="{StaticResource Accent}" FontSize="26" HorizontalAlignment="Center" Margin="0,5,0,0" />
                                 <TextBlock x:Name="ConnectionStateText" Text="Not connected" FontSize="13" FontWeight="SemiBold" HorizontalAlignment="Center" />
                             </StackPanel>
                             <StackPanel HorizontalAlignment="Left" VerticalAlignment="Center" Margin="0,0,0,0">
-                                <TextBlock Text="SESSION" Foreground="{StaticResource MutedText}" FontSize="9" />
+                                <TextBlock x:Name="SessionLabelText" Text="SESSION" Foreground="{StaticResource MutedText}" FontSize="9" />
                                 <TextBlock Text="—" FontSize="14" FontWeight="SemiBold" />
                             </StackPanel>
                             <StackPanel HorizontalAlignment="Right" VerticalAlignment="Center" Margin="0,0,0,0">
-                                <TextBlock Text="PING" Foreground="{StaticResource MutedText}" FontSize="9" HorizontalAlignment="Right" />
+                                <TextBlock x:Name="PingLabelText" Text="PING" Foreground="{StaticResource MutedText}" FontSize="9" HorizontalAlignment="Right" />
                                 <TextBlock Text="— ms" FontSize="14" FontWeight="SemiBold" HorizontalAlignment="Right" />
                             </StackPanel>
                         </Grid>
@@ -103,60 +106,64 @@
 
                     <Border Background="{StaticResource PanelBackground}" CornerRadius="18" Padding="18" Margin="0,0,0,14">
                         <StackPanel>
-                            <TextBlock Text="Join your room" FontSize="16" FontWeight="SemiBold" Margin="0,0,0,4" />
-                            <TextBlock Text="Use your room login and password." Foreground="{StaticResource MutedText}" FontSize="11" Margin="0,0,0,13" />
-                            <TextBlock Text="Room login" Foreground="{StaticResource MutedText}" FontSize="11" Margin="0,0,0,5" />
-                            <TextBox x:Name="RoomLoginBox" />
-                            <TextBlock Text="Room password · 4 characters minimum" Foreground="{StaticResource MutedText}" FontSize="11" Margin="0,11,0,5" />
-                            <PasswordBox x:Name="RoomPasswordBox" />
-                            <Grid Margin="0,12,0,0">
-                                <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="10" /><ColumnDefinition Width="*" /></Grid.ColumnDefinitions>
-                                <Button x:Name="JoinRoomButton" Grid.Column="0" Content="Join room" Click="JoinRoomButton_Click" />
-                                <Button x:Name="CreateRoomButton" Grid.Column="2" Content="Create room" Click="CreateRoomButton_Click" Background="#273650" />
-                            </Grid>
+                            <TextBlock x:Name="JoinRoomTitleText" Text="Join your room" FontSize="16" FontWeight="SemiBold" Margin="0,0,0,4" />
+                            <TextBlock x:Name="RoomHintText" Text="Use your room login and password." Foreground="{StaticResource MutedText}" FontSize="11" Margin="0,0,0,13" />
                             <Border x:Name="CreatedRoomCredentialsPanel" Visibility="Collapsed" Background="#0C1424"
-                                    BorderBrush="#26344D" BorderThickness="1" CornerRadius="10" Padding="10" Margin="0,12,0,0">
+                                    BorderBrush="#26344D" BorderThickness="1" CornerRadius="10" Padding="10" Margin="0,0,0,12">
                                 <StackPanel>
-                                    <TextBlock Text="Room created — share these credentials" FontSize="11" FontWeight="SemiBold"
+                                <TextBlock x:Name="CreatedRoomTitleText" Text="Room created — share these credentials" FontSize="11" FontWeight="SemiBold"
                                                TextWrapping="Wrap" Margin="0,0,0,8" />
-                                    <TextBlock Text="Room login" Foreground="{StaticResource MutedText}" FontSize="10" Margin="0,0,0,4" />
+                                    <TextBlock x:Name="CreatedLoginLabelText" Text="Room login" Foreground="{StaticResource MutedText}" FontSize="10" Margin="0,0,0,4" />
                                     <Grid>
                                         <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="8" /><ColumnDefinition Width="62" /></Grid.ColumnDefinitions>
                                         <TextBox x:Name="CreatedRoomLoginBox" Grid.Column="0" IsReadOnly="True" />
-                                        <Button Grid.Column="2" Content="Copy" Click="CopyRoomLoginButton_Click" Padding="8,7" />
+                                        <Button x:Name="CopyRoomLoginButton" Grid.Column="2" Content="Copy" Click="CopyRoomLoginButton_Click" Padding="8,7" />
                                     </Grid>
-                                    <TextBlock Text="Room password" Foreground="{StaticResource MutedText}" FontSize="10" Margin="0,8,0,4" />
+                                    <TextBlock x:Name="CreatedPasswordLabelText" Text="Room password" Foreground="{StaticResource MutedText}" FontSize="10" Margin="0,8,0,4" />
                                     <Grid>
                                         <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="8" /><ColumnDefinition Width="62" /></Grid.ColumnDefinitions>
                                         <TextBox x:Name="CreatedRoomPasswordBox" Grid.Column="0" IsReadOnly="True" />
-                                        <Button Grid.Column="2" Content="Copy" Click="CopyRoomPasswordButton_Click" Padding="8,7" />
+                                        <Button x:Name="CopyRoomPasswordButton" Grid.Column="2" Content="Copy" Click="CopyRoomPasswordButton_Click" Padding="8,7" />
                                     </Grid>
+                                    <Button x:Name="ChangeRoomButton" Content="Change room" Click="ChangeRoomButton_Click"
+                                            Background="#273650" Padding="10,7" Margin="0,10,0,0" HorizontalAlignment="Stretch" />
                                 </StackPanel>
                             </Border>
+                            <StackPanel x:Name="RoomEntryPanel">
+                                <TextBlock x:Name="RoomLoginLabelText" Text="Room login" Foreground="{StaticResource MutedText}" FontSize="11" Margin="0,0,0,5" />
+                                <TextBox x:Name="RoomLoginBox" />
+                                <TextBlock x:Name="RoomPasswordLabelText" Text="Room password · 4 characters minimum" Foreground="{StaticResource MutedText}" FontSize="11" Margin="0,11,0,5" />
+                                <PasswordBox x:Name="RoomPasswordBox" />
+                                <Grid Margin="0,12,0,0">
+                                    <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="10" /><ColumnDefinition Width="*" /></Grid.ColumnDefinitions>
+                                    <Button x:Name="JoinRoomButton" Grid.Column="0" Content="Join room" Click="JoinRoomButton_Click" />
+                                    <Button x:Name="CreateRoomButton" Grid.Column="2" Content="Create room" Click="CreateRoomButton_Click" Background="#273650" />
+                                </Grid>
+                            </StackPanel>
                         </StackPanel>
                     </Border>
 
                     <Border Background="{StaticResource PanelBackground}" CornerRadius="18" Padding="18" Margin="0,0,0,14">
                         <StackPanel>
-                            <TextBlock Text="Virtual adapter" FontSize="15" FontWeight="SemiBold" Margin="0,0,0,10" />
+                            <TextBlock x:Name="VirtualAdapterTitleText" Text="Virtual adapter" FontSize="15" FontWeight="SemiBold" Margin="0,0,0,10" />
                             <CheckBox x:Name="TunCheckBox" Content="Enable Wintun (Administrator)" Foreground="{StaticResource PrimaryText}"
                                       IsChecked="False" Checked="TunCheckBox_Changed" Unchecked="TunCheckBox_Changed" />
-                            <TextBlock Text="Local IPv4 / prefix" Foreground="{StaticResource MutedText}" FontSize="11" Margin="0,11,0,5" />
+                            <TextBlock x:Name="LocalAddressLabelText" Text="Local IPv4 / prefix" Foreground="{StaticResource MutedText}" FontSize="11" Margin="0,11,0,5" />
                             <TextBox x:Name="TunIpBox" Text="10.77.0.101/24" IsEnabled="False" />
-                            <TextBlock Text="Peer addresses · one id=IPv4 per line" Foreground="{StaticResource MutedText}" FontSize="10" Margin="0,10,0,5" />
+                            <TextBlock x:Name="PeerAddressesLabelText" Text="Peer addresses · one id=IPv4 per line" Foreground="{StaticResource MutedText}" FontSize="10" Margin="0,10,0,5" />
                             <TextBox x:Name="PeerAddressesBox" Height="58" AcceptsReturn="True" VerticalScrollBarVisibility="Auto" IsEnabled="False" />
-                            <TextBlock Text="Game discovery UDP ports" Foreground="{StaticResource MutedText}" FontSize="10" Margin="0,10,0,5" />
+                            <TextBlock x:Name="GamePortsLabelText" Text="Game discovery UDP ports" Foreground="{StaticResource MutedText}" FontSize="10" Margin="0,10,0,5" />
                             <TextBox x:Name="DiscoveryPortsBox" IsEnabled="False" />
                         </StackPanel>
                     </Border>
 
-                    <Expander Header="Advanced peer security" Foreground="{StaticResource PrimaryText}" Background="{StaticResource PanelBackground}"
+                    <Expander x:Name="SecurityExpander" Header="Advanced peer security" Foreground="{StaticResource PrimaryText}" Background="{StaticResource PanelBackground}"
                               Padding="12" Margin="0,0,0,10">
                         <StackPanel Margin="0,10,0,0">
-                            <TextBlock Text="Only manually trusted peers can connect." Foreground="{StaticResource MutedText}" FontSize="10" TextWrapping="Wrap" />
-                            <TextBlock Text="Trusted peers · id=SHA-256 fingerprint" Foreground="{StaticResource MutedText}" FontSize="10" Margin="0,10,0,5" />
+                            <TextBlock x:Name="TrustedOnlyText" Text="Only manually trusted peers can connect." Foreground="{StaticResource MutedText}" FontSize="10" TextWrapping="Wrap" />
+                            <TextBlock x:Name="TrustedPeersLabelText" Text="Trusted peers · id=SHA-256 fingerprint" Foreground="{StaticResource MutedText}" FontSize="10" Margin="0,10,0,5" />
                             <TextBox x:Name="TrustedPeersBox" AcceptsReturn="True" VerticalScrollBarVisibility="Auto" Height="76" />
-                            <TextBlock Text="STUN servers · host:port" Foreground="{StaticResource MutedText}" FontSize="10" Margin="0,10,0,5" />
+                            <TextBlock x:Name="StunServersLabelText" Text="STUN servers · host:port" Foreground="{StaticResource MutedText}" FontSize="10" Margin="0,10,0,5" />
                             <TextBox x:Name="StunServersBox" Text="stun.l.google.com:19302" />
                         </StackPanel>
                     </Expander>
@@ -177,12 +184,12 @@
                                 <TextBlock Text="✦" Foreground="#AFC1FF" FontSize="20" HorizontalAlignment="Center" VerticalAlignment="Center" />
                             </Border>
                             <StackPanel VerticalAlignment="Center">
-                                <TextBlock Text="Room chat" FontSize="16" FontWeight="SemiBold" />
-                                <TextBlock Text="Private space for your party" Foreground="{StaticResource MutedText}" FontSize="11" />
+                                <TextBlock x:Name="RoomChatTitleText" Text="Room chat" FontSize="16" FontWeight="SemiBold" />
+                                <TextBlock x:Name="RoomChatSubtitleText" Text="Private space for your party" Foreground="{StaticResource MutedText}" FontSize="11" />
                             </StackPanel>
                         </StackPanel>
                         <Border HorizontalAlignment="Right" VerticalAlignment="Center" Background="#202C43" CornerRadius="12" Padding="10,6">
-                            <TextBlock Text="MESSAGING SOON" FontSize="9" Foreground="#AFC1FF" FontWeight="SemiBold" />
+                            <TextBlock x:Name="MessagingSoonText" Text="MESSAGING SOON" FontSize="9" Foreground="#AFC1FF" FontWeight="SemiBold" />
                         </Border>
                     </Grid>
 
@@ -194,8 +201,9 @@
                         <StackPanel Grid.Row="0" Margin="0,0,0,10">
                             <TextBlock x:Name="ParticipantCountText" Text="ROOM MEMBERS · 0" Foreground="{StaticResource MutedText}"
                                        FontSize="10" FontWeight="SemiBold" Margin="0,0,0,8" />
-                            <ScrollViewer HorizontalScrollBarVisibility="Disabled" VerticalScrollBarVisibility="Auto" MaxHeight="100">
-                                <ItemsControl x:Name="ParticipantList">
+                            <ScrollViewer HorizontalScrollBarVisibility="Disabled" VerticalScrollBarVisibility="Auto" MaxHeight="100"
+                                          Focusable="False" IsTabStop="False">
+                                <ItemsControl x:Name="ParticipantList" Focusable="False" IsTabStop="False">
                                     <ItemsControl.ItemsPanel>
                                         <ItemsPanelTemplate><WrapPanel /></ItemsPanelTemplate>
                                     </ItemsControl.ItemsPanel>
@@ -220,25 +228,57 @@
                                 </ItemsControl>
                             </ScrollViewer>
                         </StackPanel>
-                        <StackPanel Grid.Row="1" HorizontalAlignment="Center" VerticalAlignment="Center" MaxWidth="340">
+                        <StackPanel Grid.Row="1" HorizontalAlignment="Center" VerticalAlignment="Center" MaxWidth="340" Visibility="Collapsed">
                             <Border Width="76" Height="76" CornerRadius="38" Background="#1A2741" HorizontalAlignment="Center" Margin="0,0,0,18">
                                 <TextBlock Text="✉" FontSize="32" Foreground="#8DA6FF" HorizontalAlignment="Center" VerticalAlignment="Center" />
                             </Border>
-                            <TextBlock Text="Your room is ready" FontSize="20" FontWeight="SemiBold" HorizontalAlignment="Center" />
-                            <TextBlock Text="Text chat is not connected yet. For now, use the activity panel below to see room and peer connection updates."
+                            <TextBlock x:Name="RoomReadyTitleText" Text="Your room is ready" FontSize="20" FontWeight="SemiBold" HorizontalAlignment="Center" />
+                            <TextBlock x:Name="RoomReadyDescriptionText" Text="Text chat is not connected yet. For now, use the activity panel below to see room and peer connection updates."
                                        Foreground="{StaticResource MutedText}" TextWrapping="Wrap" TextAlignment="Center" HorizontalAlignment="Center" Margin="0,8,0,0" />
                         </StackPanel>
+                        <ScrollViewer x:Name="ChatMessagesScrollViewer" Grid.Row="1" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled"
+                                      Focusable="False" IsTabStop="False">
+                            <ItemsControl x:Name="ChatMessagesList" Focusable="False" IsTabStop="False">
+                                <ItemsControl.ItemTemplate>
+                                    <DataTemplate>
+                                        <Border CornerRadius="10" Padding="10,8" Margin="0,0,0,8" MaxWidth="620">
+                                            <Border.Style>
+                                                <Style TargetType="Border">
+                                                    <Setter Property="Background" Value="#0D1524" />
+                                                    <Setter Property="HorizontalAlignment" Value="Left" />
+                                                    <Style.Triggers>
+                                                        <DataTrigger Binding="{Binding IsOwn}" Value="True">
+                                                            <Setter Property="Background" Value="#253A72" />
+                                                            <Setter Property="HorizontalAlignment" Value="Right" />
+                                                        </DataTrigger>
+                                                    </Style.Triggers>
+                                                </Style>
+                                            </Border.Style>
+                                            <StackPanel>
+                                                <TextBlock Text="{Binding Sender}" Foreground="#AFC1FF" FontSize="10" FontWeight="SemiBold" />
+                                                <TextBlock Text="{Binding Text}" Foreground="{StaticResource PrimaryText}" FontSize="12" TextWrapping="Wrap" Margin="0,3,0,0" />
+                                            </StackPanel>
+                                        </Border>
+                                    </DataTemplate>
+                                </ItemsControl.ItemTemplate>
+                            </ItemsControl>
+                        </ScrollViewer>
                     </Grid>
 
                     <Border Grid.Row="2" Background="#0D1524" CornerRadius="12" Padding="12" Margin="0,10,0,14">
                         <Grid>
-                            <TextBlock Text="Chat will be available after encrypted peer messaging is added." Foreground="{StaticResource MutedText}"
-                                       VerticalAlignment="Center" FontSize="11" />
-                            <Button Content="➤" IsEnabled="False" HorizontalAlignment="Right" MinWidth="42" Padding="10,6" />
+                            <TextBlock x:Name="ChatUnavailableText" Text="Chat will be available after encrypted peer messaging is added." Foreground="{StaticResource MutedText}"
+                                       VerticalAlignment="Center" FontSize="11" Visibility="Collapsed" />
+                            <TextBox x:Name="ChatInputBox" MinHeight="34" MaxHeight="90" AcceptsReturn="True" TextWrapping="Wrap"
+                                     VerticalScrollBarVisibility="Auto" IsEnabled="False" PreviewKeyDown="ChatInputBox_PreviewKeyDown" TextChanged="ChatInputBox_TextChanged"
+                                     Background="Transparent" BorderThickness="0" Padding="2,7" Margin="0,0,52,0" />
+                            <TextBlock x:Name="ChatPlaceholderText" Text="Повідомлення..." Foreground="#596985" Opacity="0.72"
+                                       VerticalAlignment="Center" Margin="2,0,60,0" IsHitTestVisible="False" />
+                            <Button x:Name="ChatSendButton" Content="➤" IsEnabled="False" HorizontalAlignment="Right" MinWidth="42" Padding="10,6" Click="ChatSendButton_Click" />
                         </Grid>
                     </Border>
 
-                    <Expander Grid.Row="3" Header="Connection activity" IsExpanded="True" Foreground="{StaticResource PrimaryText}">
+                    <Expander x:Name="ConnectionActivityExpander" Grid.Row="3" Header="Connection activity" IsExpanded="True" Foreground="{StaticResource PrimaryText}">
                         <TextBox x:Name="LogBox" IsReadOnly="True" TextWrapping="Wrap" AcceptsReturn="True"
                                  VerticalScrollBarVisibility="Auto" Background="#0A101D" BorderThickness="0"
                                  FontFamily="Consolas" FontSize="10" Padding="10" Height="175" Margin="0,8,0,0" />
@@ -248,7 +288,7 @@
         </Grid>
 
         <Grid Grid.Row="2" Margin="0,16,0,0">
-            <TextBlock VerticalAlignment="Center" Text="Verify peer fingerprints before connecting." Foreground="{StaticResource MutedText}" FontSize="10" />
+            <TextBlock x:Name="VerifyFingerprintsText" VerticalAlignment="Center" Text="Verify peer fingerprints before connecting." Foreground="{StaticResource MutedText}" FontSize="10" />
             <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
                 <Button x:Name="StartButton" Content="Start network" Click="StartButton_Click" MinWidth="140" IsEnabled="False" />
                 <Button x:Name="StopButton" Content="Stop" Click="StopButton_Click" MinWidth="90" Margin="10,0,0,0" IsEnabled="False" Background="#273650" />

@@ -64,6 +64,7 @@ using NamedPipeServerStream? controlPipe = options.ControlPipeName is null
     : new NamedPipeServerStream(options.ControlPipeName, PipeDirection.In, 1,
         PipeTransmissionMode.Byte, PipeOptions.Asynchronous | PipeOptions.CurrentUserOnly);
 Task? controlPipeTask = controlPipe is null ? null : ListenForStopAsync(controlPipe, shutdown);
+Task? chatInputTask = null;
 Console.CancelKeyPress += (_, eventArgs) =>
 {
     eventArgs.Cancel = true;
@@ -165,15 +166,18 @@ try
         Console.WriteLine,
         virtualNetwork,
         options.VirtualPeerAddresses,
-        shutdown.Token);
+        shutdown.Token,
+        PrintChatMessage,
+        options.TrustNewRoomMembers);
+    chatInputTask = ListenForChatAsync(peerCoordinator, shutdown.Token);
 
     Console.WriteLine($"Connected to signaling as peer {options.PeerId} in network '{options.NetworkId}'.");
     Console.WriteLine($"Existing peers: {joined.Peers?.Length ?? 0}");
     foreach (PeerSnapshot peer in joined.Peers ?? [])
     {
+        peerCoordinator.UpdatePeerIdentity(peer.PeerId, peer.IdentityPublicKey);
         PrintPeerIdentity(peer.PeerId, peer.IdentityPublicKey, trustStore);
         PrintPeerProfile(peer.PeerId, peer.Nickname, peer.Avatar);
-        peerCoordinator.UpdatePeerIdentity(peer.PeerId, peer.IdentityPublicKey);
         foreach (PeerEndpointCandidate candidate in peer.Candidates)
             peerCoordinator.UpdateCandidate(peer.PeerId, candidate);
     }
@@ -200,8 +204,8 @@ try
                 PrintPeerProfile(message.PeerId, message.Nickname, message.Avatar);
                 if (message.IdentityPublicKey is not null)
                 {
-                    PrintPeerIdentity(message.PeerId, message.IdentityPublicKey, trustStore);
                     peerCoordinator.UpdatePeerIdentity(message.PeerId, message.IdentityPublicKey);
+                    PrintPeerIdentity(message.PeerId, message.IdentityPublicKey, trustStore);
                 }
                 break;
             case "peer-left":
@@ -241,6 +245,8 @@ finally
         catch (OperationCanceledException) { }
         catch (IOException) { }
     }
+    // Console input can remain pending after cancellation on some Windows runtimes.
+    // Do not hold network shutdown open while waiting for another chat command.
     if (peerCoordinator is not null)
     {
         try { await peerCoordinator.DisposeAsync(); }
@@ -312,6 +318,45 @@ static async Task ListenForStopAsync(NamedPipeServerStream pipe, CancellationTok
     {
         // The local UI disconnected; let the daemon continue so a transient UI restart is safe.
     }
+}
+
+static async Task ListenForChatAsync(PeerConnectionCoordinator coordinator, CancellationToken cancellationToken)
+{
+    while (!cancellationToken.IsCancellationRequested)
+    {
+        string? command = await Console.In.ReadLineAsync(cancellationToken);
+        if (command is null)
+            return;
+        if (!command.StartsWith("CHAT|", StringComparison.Ordinal) || command.Length > 6000)
+            continue;
+        byte[] payload;
+        try { payload = Convert.FromBase64String(command[5..]); }
+        catch (FormatException) { continue; }
+        try
+        {
+            if (payload.Length is >= 1 and <= 4096)
+            {
+                int sent = await coordinator.SendApplicationMessageAsync(payload, cancellationToken);
+                if (sent == 0)
+                    Console.WriteLine("Chat status: no trusted peer connection is available; message was not sent.");
+            }
+        }
+        finally { CryptographicOperations.ZeroMemory(payload); }
+    }
+}
+
+static void PrintChatMessage(ulong peerId, ReadOnlyMemory<byte> payload)
+{
+    string message = Encoding.UTF8.GetString(payload.Span);
+    int separator = message.IndexOf('\n');
+    if (separator <= 0 || separator == message.Length - 1)
+        return;
+    string nickname = message[..separator];
+    string text = message[(separator + 1)..];
+    if (nickname.Length > 24 || text.Length > 2000 || text.Any(static character =>
+            char.IsControl(character) && character is not ('\n' or '\r' or '\t')))
+        return;
+    Console.WriteLine($"Chat message: {peerId}|{Convert.ToBase64String(Encoding.UTF8.GetBytes(nickname))}|{Convert.ToBase64String(Encoding.UTF8.GetBytes(text))}");
 }
 
 static List<PeerEndpointCandidate> GatherHostCandidates(Socket ipv4Socket, Socket ipv6Socket)
@@ -413,7 +458,7 @@ sealed record Arguments(Uri SignalingUri, string NetworkId, ulong PeerId, StunSe
     string? IdentityPath, string? TrustStorePath, PeerFingerprintPin[] TrustedPeers,
     IPAddress? LocalVirtualAddress, int VirtualPrefixLength,
     Dictionary<ulong, IPAddress> VirtualPeerAddresses, ushort[] DiscoveryUdpPorts, string? ControlPipeName,
-    string? AvatarFilePath, string Nickname)
+    string? AvatarFilePath, string Nickname, bool TrustNewRoomMembers)
 {
     public static bool TryParse(string[] args, out Arguments? result, out string? error)
     {
@@ -433,10 +478,16 @@ sealed record Arguments(Uri SignalingUri, string NetworkId, ulong PeerId, StunSe
         string? controlPipeName = null;
         string? avatarFilePath = null;
         string nickname = "Player";
+        bool trustNewRoomMembers = false;
 
         for (int index = 0; index < args.Length; index++)
         {
             string option = args[index];
+            if (option == "--trust-room-members")
+            {
+                trustNewRoomMembers = true;
+                continue;
+            }
             if (option == "--stun")
             {
                 if (++index >= args.Length || !StunServerEndpoint.TryParse(args[index], out StunServerEndpoint? endpoint))
@@ -616,7 +667,7 @@ sealed record Arguments(Uri SignalingUri, string NetworkId, ulong PeerId, StunSe
         }
 
         result = new Arguments(uri, network, peerId, stunServers.ToArray(), identityPath, trustStorePath,
-            trustedPeers.ToArray(), localVirtualAddress, virtualPrefixLength, virtualPeerAddresses, discoveryUdpPorts.ToArray(), controlPipeName, avatarFilePath, nickname);
+            trustedPeers.ToArray(), localVirtualAddress, virtualPrefixLength, virtualPeerAddresses, discoveryUdpPorts.ToArray(), controlPipeName, avatarFilePath, nickname, trustNewRoomMembers);
         return true;
     }
 }

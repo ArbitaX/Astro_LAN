@@ -4,7 +4,7 @@ using System.Text.Json;
 namespace AstroLan.SignalingServer;
 
 public sealed record RoomCredentialRequest(string Login, string Password);
-public sealed record RoomCredentialGrant(string NetworkId, string JoinToken);
+public sealed record RoomCredentialGrant(string NetworkId, string JoinToken, string? OwnerToken = null);
 
 /// <summary>Persistent room credentials. Passwords are stored only as salted PBKDF2 hashes.</summary>
 public sealed class RoomCredentialStore
@@ -45,7 +45,11 @@ public sealed class RoomCredentialStore
         byte[] networkBytes = RandomNumberGenerator.GetBytes(16);
         string networkId = Convert.ToHexString(networkBytes).ToLowerInvariant();
         CryptographicOperations.ZeroMemory(networkBytes);
-        var room = new RoomRecord(normalizedLogin, networkId, salt, passwordHash);
+        byte[] ownerTokenBytes = RandomNumberGenerator.GetBytes(32);
+        string ownerToken = ToBase64Url(ownerTokenBytes);
+        byte[] ownerTokenHash = SHA256.HashData(ownerTokenBytes);
+        CryptographicOperations.ZeroMemory(ownerTokenBytes);
+        var room = new RoomRecord(normalizedLogin, networkId, salt, passwordHash, ownerTokenHash);
         lock (_gate)
         {
             if (_byLogin.ContainsKey(normalizedLogin))
@@ -66,7 +70,7 @@ public sealed class RoomCredentialStore
             try
             {
                 Save();
-                grant = new RoomCredentialGrant(networkId, CreateJoinToken(room));
+                grant = new RoomCredentialGrant(networkId, CreateJoinToken(room), ownerToken);
                 return true;
             }
             catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
@@ -78,6 +82,50 @@ public sealed class RoomCredentialStore
                 return false;
             }
         }
+    }
+
+    public bool TryDelete(string? networkId, string? ownerToken, out string? error)
+    {
+        error = "Room was not found or the owner token is invalid.";
+        if (string.IsNullOrWhiteSpace(networkId) || networkId.Length != 32 || !networkId.All(Uri.IsHexDigit) ||
+            string.IsNullOrWhiteSpace(ownerToken) || ownerToken.Length > 128 ||
+            ownerToken.Any(static c => !char.IsAsciiLetterOrDigit(c) && c is not ('-' or '_')))
+            return false;
+
+        byte[] supplied;
+        try { supplied = FromBase64Url(ownerToken); }
+        catch (FormatException) { return false; }
+        byte[] suppliedHash = SHA256.HashData(supplied);
+        CryptographicOperations.ZeroMemory(supplied);
+        try
+        {
+            lock (_gate)
+            {
+                string normalizedNetworkId = networkId.ToLowerInvariant();
+                if (!_byNetworkId.TryGetValue(normalizedNetworkId, out RoomRecord? room) ||
+                    room.OwnerTokenHash is not { } expectedHash ||
+                    !CryptographicOperations.FixedTimeEquals(expectedHash, suppliedHash))
+                    return false;
+
+                _byNetworkId.Remove(normalizedNetworkId);
+                _byLogin.Remove(room.Login);
+                try
+                {
+                    Save();
+                    room.Clear();
+                    error = null;
+                    return true;
+                }
+                catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+                {
+                    _byNetworkId.Add(normalizedNetworkId, room);
+                    _byLogin.Add(room.Login, room);
+                    error = "The signaling server could not delete the room.";
+                    return false;
+                }
+            }
+        }
+        finally { CryptographicOperations.ZeroMemory(suppliedHash); }
     }
 
     public bool TryJoin(string? login, string? password, out RoomCredentialGrant? grant, out string? error)
@@ -235,7 +283,15 @@ public sealed class RoomCredentialStore
                     CryptographicOperations.ZeroMemory(hash);
                     throw new InvalidDataException("Room credential store contains invalid password hash data.");
                 }
-                var room = new RoomRecord(normalizedLogin, item.NetworkId.ToLowerInvariant(), salt, hash);
+                byte[]? ownerTokenHash = item.OwnerTokenHash is null ? null : Convert.FromBase64String(item.OwnerTokenHash);
+                if (ownerTokenHash is not null && ownerTokenHash.Length != 32)
+                {
+                    CryptographicOperations.ZeroMemory(salt);
+                    CryptographicOperations.ZeroMemory(hash);
+                    CryptographicOperations.ZeroMemory(ownerTokenHash);
+                    throw new InvalidDataException("Room credential store contains invalid owner token data.");
+                }
+                var room = new RoomRecord(normalizedLogin, item.NetworkId.ToLowerInvariant(), salt, hash, ownerTokenHash);
                 if (!_byLogin.TryAdd(normalizedLogin, room) || !_byNetworkId.TryAdd(room.NetworkId, room))
                 {
                     room.Clear();
@@ -264,7 +320,8 @@ public sealed class RoomCredentialStore
         var document = new StoreDocument(DocumentVersion, _byLogin.Values
             .OrderBy(static room => room.Login, StringComparer.Ordinal)
             .Select(static room => new StoredRoom(room.Login, room.NetworkId,
-                Convert.ToBase64String(room.PasswordSalt), Convert.ToBase64String(room.PasswordHash)))
+                Convert.ToBase64String(room.PasswordSalt), Convert.ToBase64String(room.PasswordHash),
+                room.OwnerTokenHash is null ? null : Convert.ToBase64String(room.OwnerTokenHash)))
             .ToArray());
         byte[] content = JsonSerializer.SerializeToUtf8Bytes(document, JsonOptions);
         string temporaryPath = _path + "." + Guid.NewGuid().ToString("N") + ".tmp";
@@ -292,18 +349,21 @@ public sealed class RoomCredentialStore
     }
 
     private sealed record StoreDocument(int Version, StoredRoom[]? Rooms);
-    private sealed record StoredRoom(string Login, string NetworkId, string PasswordSalt, string PasswordHash);
+    private sealed record StoredRoom(string Login, string NetworkId, string PasswordSalt, string PasswordHash, string? OwnerTokenHash = null);
 
-    private sealed class RoomRecord(string login, string networkId, byte[] passwordSalt, byte[] passwordHash)
+    private sealed class RoomRecord(string login, string networkId, byte[] passwordSalt, byte[] passwordHash, byte[]? ownerTokenHash)
     {
         public string Login { get; } = login;
         public string NetworkId { get; } = networkId;
         public byte[] PasswordSalt { get; } = passwordSalt;
         public byte[] PasswordHash { get; } = passwordHash;
+        public byte[]? OwnerTokenHash { get; } = ownerTokenHash;
         public void Clear()
         {
             CryptographicOperations.ZeroMemory(PasswordSalt);
             CryptographicOperations.ZeroMemory(PasswordHash);
+            if (OwnerTokenHash is not null)
+                CryptographicOperations.ZeroMemory(OwnerTokenHash);
         }
     }
 }

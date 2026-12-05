@@ -1,0 +1,58 @@
+name: Build and publish Windows release
+
+on:
+  push:
+    tags:
+      - 'v*'
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.0.x
+      - name: Resolve release version
+        shell: pwsh
+        run: |
+          $version = $env:GITHUB_REF_NAME.TrimStart('v', 'V').Split('-')[0]
+          "RELEASE_VERSION=$version" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+      - name: Publish app
+        shell: pwsh
+        run: dotnet publish src/AstroLan.UI/AstroLan.UI.csproj -c Release -r win-x64 --self-contained true -p:Version=$env:RELEASE_VERSION -o artifacts/publish
+      - name: Publish daemon
+        shell: pwsh
+        run: |
+          Remove-Item artifacts/publish/daemon -Recurse -Force -ErrorAction SilentlyContinue
+          dotnet publish src/AstroLan.Daemon/AstroLan.Daemon.csproj -c Release -r win-x64 --self-contained true -p:Version=$env:RELEASE_VERSION -o artifacts/publish/daemon
+      - name: Publish updater
+        shell: pwsh
+        run: dotnet publish src/AstroLan.Updater/AstroLan.Updater.csproj -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -p:Version=$env:RELEASE_VERSION -o artifacts/updater
+      - name: Include updater
+        shell: pwsh
+        run: |
+          Remove-Item artifacts/publish/AstroLan.Updater* -Force -ErrorAction SilentlyContinue
+          Copy-Item artifacts/updater/AstroLan.Updater.exe artifacts/publish/AstroLan.Updater.exe
+      - name: Package release
+        shell: pwsh
+        run: |
+          Compress-Archive -Path artifacts/publish/* -DestinationPath AstroLan-win-x64.zip
+          (Get-FileHash AstroLan-win-x64.zip -Algorithm SHA256).Hash.ToLowerInvariant() | Out-File -FilePath AstroLan-win-x64.zip.sha256 -Encoding ascii -NoNewline
+      - name: Build installer
+        shell: pwsh
+        run: |
+          $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
+          if (-not (Test-Path $iscc)) {
+            choco install innosetup -y --no-progress
+          }
+          & $iscc "/DAppVersion=$env:RELEASE_VERSION" "/DSourceDir=$env:GITHUB_WORKSPACE\artifacts\publish" installer/AstroLan.iss
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Publish GitHub release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        shell: pwsh
+        run: gh release create $env:GITHUB_REF_NAME AstroLan-win-x64.zip AstroLan-win-x64.zip.sha256 "publish/installer/AstroLAN-Setup-$env:RELEASE_VERSION-win-x64.exe" --title "Astro LAN $env:GITHUB_REF_NAME" --generate-notes

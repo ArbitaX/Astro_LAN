@@ -14,7 +14,8 @@ namespace AstroLan.Daemon;
 /// <summary>Coordinates trusted candidate-based UDP sessions while leaving socket reads to UdpPeerHub.</summary>
 public sealed class PeerConnectionCoordinator : IAsyncDisposable
 {
-    private static readonly TimeSpan CandidateTimeout = TimeSpan.FromSeconds(6);
+    private static readonly TimeSpan CandidateTimeout = TimeSpan.FromSeconds(8);
+    private static readonly TimeSpan CandidateRetryDelay = TimeSpan.FromSeconds(3);
 
     private readonly ulong _localPeerId;
     private readonly string _networkId;
@@ -25,6 +26,8 @@ public sealed class PeerConnectionCoordinator : IAsyncDisposable
     private readonly WindowsVirtualNetworkHost? _virtualNetwork;
     private readonly IReadOnlyDictionary<ulong, IPAddress> _virtualPeerAddresses;
     private readonly CancellationToken _lifetimeToken;
+    private readonly Action<ulong, ReadOnlyMemory<byte>>? _onApplicationMessage;
+    private readonly bool _trustNewRoomMembers;
     private readonly ConcurrentDictionary<ulong, PeerState> _peers = new();
 
     public PeerConnectionCoordinator(
@@ -36,7 +39,9 @@ public sealed class PeerConnectionCoordinator : IAsyncDisposable
         Action<string> log,
         WindowsVirtualNetworkHost? virtualNetwork = null,
         IReadOnlyDictionary<ulong, IPAddress>? virtualPeerAddresses = null,
-        CancellationToken lifetimeToken = default)
+        CancellationToken lifetimeToken = default,
+        Action<ulong, ReadOnlyMemory<byte>>? onApplicationMessage = null,
+        bool trustNewRoomMembers = false)
     {
         if (localPeerId == 0)
             throw new ArgumentOutOfRangeException(nameof(localPeerId));
@@ -54,6 +59,34 @@ public sealed class PeerConnectionCoordinator : IAsyncDisposable
         _virtualNetwork = virtualNetwork;
         _virtualPeerAddresses = virtualPeerAddresses ?? new Dictionary<ulong, IPAddress>();
         _lifetimeToken = lifetimeToken;
+        _onApplicationMessage = onApplicationMessage;
+        _trustNewRoomMembers = trustNewRoomMembers;
+    }
+
+    public async Task<int> SendApplicationMessageAsync(ReadOnlyMemory<byte> message, CancellationToken cancellationToken = default)
+    {
+        ObjectDisposedException.ThrowIf(_lifetimeToken.IsCancellationRequested, this);
+        KeyValuePair<ulong, PeerState>[] connected = _peers.ToArray()
+            .Where(static pair => pair.Value.Session is { IsEstablished: true }).ToArray();
+        int sentCount = 0;
+        foreach ((ulong peerId, PeerState state) in connected)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            UdpPeerSession? session;
+            lock (state.Gate) session = state.Session;
+            if (session is null || !session.IsEstablished)
+                continue;
+            try
+            {
+                await session.SendApplicationMessageAsync(message, cancellationToken).ConfigureAwait(false);
+                sentCount++;
+            }
+            catch (Exception exception) when (exception is ObjectDisposedException or InvalidOperationException or SocketException)
+            {
+                _log($"Could not send an encrypted message to peer {peerId}: {exception.Message}");
+            }
+        }
+        return sentCount;
     }
 
     public bool UpdatePeerIdentity(ulong peerId, string encodedPublicKey)
@@ -73,6 +106,13 @@ public sealed class PeerConnectionCoordinator : IAsyncDisposable
 
         try
         {
+            if (!_trustStore.ContainsPeer(peerId) && _trustNewRoomMembers)
+            {
+                string fingerprint = Convert.ToHexString(SHA256.HashData(publicKey)).ToLowerInvariant();
+                _trustStore.TrustFingerprint(peerId, fingerprint);
+                _log($"First-seen key for room peer {peerId} was trusted automatically (SHA-256 {fingerprint}).");
+            }
+
             if (!_trustStore.IsTrusted(peerId, publicKey))
             {
                 _log($"Peer {peerId} identity is not pinned; direct connection is disabled.");
@@ -82,6 +122,8 @@ public sealed class PeerConnectionCoordinator : IAsyncDisposable
             PeerState state = _peers.GetOrAdd(peerId, static _ => new PeerState());
             lock (state.Gate)
             {
+                if (state.Disposed)
+                    return false;
                 if (state.PublicKey is not null && !CryptographicOperations.FixedTimeEquals(state.PublicKey, publicKey))
                 {
                     _log($"Peer {peerId} changed identity during this run; refusing its candidates.");
@@ -89,6 +131,8 @@ public sealed class PeerConnectionCoordinator : IAsyncDisposable
                 }
                 state.PublicKey ??= publicKey.ToArray();
                 StartWorkerIfNeeded(peerId, state);
+                if (state.WorkerRunning)
+                    state.CandidateSignal.Release();
             }
             return true;
         }
@@ -105,16 +149,18 @@ public sealed class PeerConnectionCoordinator : IAsyncDisposable
         PeerState state = _peers.GetOrAdd(peerId, static _ => new PeerState());
         lock (state.Gate)
         {
-            if (state.Connected || state.Candidates.Contains(endpoint!))
+            if (state.Disposed || state.Connected || state.Candidates.Contains(endpoint!))
                 return;
             state.Candidates.Add(endpoint!);
             StartWorkerIfNeeded(peerId, state);
+            if (state.WorkerRunning)
+                state.CandidateSignal.Release();
         }
     }
 
     private void StartWorkerIfNeeded(ulong peerId, PeerState state)
     {
-        if (state.WorkerRunning || state.Connected || state.PublicKey is null || state.Candidates.Count == 0)
+        if (state.Disposed || state.WorkerRunning || state.Connected || state.PublicKey is null || state.Candidates.Count == 0)
             return;
         state.WorkerRunning = true;
         state.WorkerTask = Task.Run(() => RunCandidateWorkerAsync(peerId, state));
@@ -122,109 +168,123 @@ public sealed class PeerConnectionCoordinator : IAsyncDisposable
 
     private async Task RunCandidateWorkerAsync(ulong peerId, PeerState state)
     {
-        var attempted = new HashSet<IPEndPoint>();
+        using var workerCancellation = CancellationTokenSource.CreateLinkedTokenSource(_lifetimeToken, state.Lifetime.Token);
+        using var raceCancellation = CancellationTokenSource.CreateLinkedTokenSource(workerCancellation.Token);
+        CancellationToken token = workerCancellation.Token;
+        var attemptedThisRound = new HashSet<IPEndPoint>();
+        var active = new List<Task<CandidateConnection?>>();
+        Task waitSignalTask = state.CandidateSignal.WaitAsync(token);
+        CandidateConnection? winner = null;
+        bool keepWinner = false;
+
         try
         {
-            while (true)
+            while (!token.IsCancellationRequested)
             {
-                IPEndPoint[] candidates;
+                IPEndPoint[] newCandidates;
                 byte[]? remoteIdentity;
                 lock (state.Gate)
                 {
-                    candidates = state.Candidates.Where(candidate => !attempted.Contains(candidate)).ToArray();
-                    remoteIdentity = state.PublicKey?.ToArray();
-                    if (candidates.Length == 0 || remoteIdentity is null)
-                    {
-                        state.WorkerRunning = false;
+                    if (state.Connected || state.Disposed || state.PublicKey is null)
                         return;
-                    }
-                    attempted.UnionWith(candidates);
+                    remoteIdentity = state.PublicKey.ToArray();
+                    newCandidates = state.Candidates
+                        .Where(candidate => _hubs.ContainsKey(candidate.AddressFamily) && !attemptedThisRound.Contains(candidate))
+                        .ToArray();
+                    attemptedThisRound.UnionWith(newCandidates);
                 }
 
-                using var raceCancellation = CancellationTokenSource.CreateLinkedTokenSource(_lifetimeToken, state.Lifetime.Token);
-                var attempts = candidates
-                    .Where(candidate => _hubs.ContainsKey(candidate.AddressFamily))
-                    .Select(candidate => TryConnectCandidateAsync(peerId, candidate, remoteIdentity, raceCancellation.Token))
-                    .ToList();
-                CandidateConnection? winner = null;
-                bool keepWinner = false;
                 try
                 {
-                    while (attempts.Count > 0 && winner is null)
+                    foreach (IPEndPoint candidate in newCandidates)
                     {
-                        Task<CandidateConnection?> completed = await Task.WhenAny(attempts).ConfigureAwait(false);
-                        attempts.Remove(completed);
-                        winner = await completed.ConfigureAwait(false);
-                    }
-
-                    if (winner is not null)
-                    {
-                        raceCancellation.Token.ThrowIfCancellationRequested();
-                        raceCancellation.Cancel();
-                        CandidateConnection?[] remaining = await Task.WhenAll(attempts).ConfigureAwait(false);
-                        foreach (CandidateConnection? duplicate in remaining)
-                            if (duplicate is not null)
-                                await _hubs[duplicate.Endpoint.AddressFamily].RemoveAsync(duplicate.Endpoint).ConfigureAwait(false);
-
-                        bool addedToMesh = false;
-                        if (_virtualNetwork is not null)
-                        {
-                            if (!_virtualPeerAddresses.TryGetValue(peerId, out IPAddress? virtualAddress))
-                            {
-                                _log($"Peer {peerId} has no --peer-ip mapping; its encrypted session will not carry LAN packets.");
-                            }
-                            else if (!_virtualNetwork.TryAddEstablishedPeer(peerId, virtualAddress, winner.Session))
-                            {
-                                _log($"Peer {peerId} could not be added to the virtual IPv4 mesh.");
-                            }
-                            else
-                            {
-                                addedToMesh = true;
-                            }
-                        }
-
-                        lock (state.Gate)
-                        {
-                            state.Connected = true;
-                            state.ConnectedEndpoint = winner.Endpoint;
-                            state.WorkerRunning = false;
-                        }
-                        keepWinner = true;
-                        string stateDescription = _virtualNetwork is null
-                            ? "TUN is disabled"
-                            : addedToMesh ? "virtual IPv4 forwarding is active" : "no virtual route is installed";
-                        _log($"Secure UDP peer session established with peer {peerId} at {winner.Endpoint}; {stateDescription}.");
-                        return;
+                        byte[] identityCopy = remoteIdentity.ToArray();
+                        active.Add(TryConnectCandidateWithCleanupAsync(peerId, candidate, identityCopy, raceCancellation.Token));
                     }
                 }
                 finally
                 {
-                    raceCancellation.Cancel();
-                    if (attempts.Count > 0)
-                    {
-                        try
-                        {
-                            CandidateConnection?[] completed = await Task.WhenAll(attempts).ConfigureAwait(false);
-                            foreach (CandidateConnection? duplicate in completed)
-                                if (duplicate is not null)
-                                    await _hubs[duplicate.Endpoint.AddressFamily].RemoveAsync(duplicate.Endpoint).ConfigureAwait(false);
-                        }
-                        catch (OperationCanceledException) when (raceCancellation.IsCancellationRequested)
-                        {
-                            // Losing candidate checks are expected to stop after a winner or shutdown.
-                        }
-                    }
-                    if (winner is not null && !keepWinner)
-                        await _hubs[winner.Endpoint.AddressFamily].RemoveAsync(winner.Endpoint).ConfigureAwait(false);
                     CryptographicOperations.ZeroMemory(remoteIdentity);
                 }
+
+                if (active.Count == 0)
+                {
+                    Task delayTask = Task.Delay(CandidateRetryDelay, token);
+                    Task completed = await Task.WhenAny(waitSignalTask, delayTask).ConfigureAwait(false);
+                    if (completed == waitSignalTask)
+                    {
+                        await waitSignalTask.ConfigureAwait(false);
+                        waitSignalTask = state.CandidateSignal.WaitAsync(token);
+                    }
+                    else
+                    {
+                        attemptedThisRound.Clear();
+                    }
+                    continue;
+                }
+
+                var waitList = new List<Task>(active.Count + 1);
+                waitList.AddRange(active);
+                waitList.Add(waitSignalTask);
+                Task finished = await Task.WhenAny(waitList).ConfigureAwait(false);
+                if (finished == waitSignalTask)
+                {
+                    await waitSignalTask.ConfigureAwait(false);
+                    waitSignalTask = state.CandidateSignal.WaitAsync(token);
+                    continue;
+                }
+
+                var finishedAttempt = (Task<CandidateConnection?>)finished;
+                active.Remove(finishedAttempt);
+                winner = await finishedAttempt.ConfigureAwait(false);
+                if (winner is null)
+                    continue;
+
+                token.ThrowIfCancellationRequested();
+                raceCancellation.Cancel();
+                CandidateConnection?[] remaining = await Task.WhenAll(active).ConfigureAwait(false);
+                active.Clear();
+                foreach (CandidateConnection? duplicate in remaining)
+                    if (duplicate is not null)
+                        await _hubs[duplicate.Endpoint.AddressFamily].RemoveAsync(duplicate.Endpoint).ConfigureAwait(false);
+
+                bool addedToMesh = false;
+                if (_virtualNetwork is not null)
+                {
+                    if (!_virtualPeerAddresses.TryGetValue(peerId, out IPAddress? virtualAddress))
+                    {
+                        _log($"Peer {peerId} has no --peer-ip mapping; its encrypted session will not carry LAN packets.");
+                    }
+                    else if (!_virtualNetwork.TryAddEstablishedPeer(peerId, virtualAddress, winner.Session))
+                    {
+                        _log($"Peer {peerId} could not be added to the virtual IPv4 mesh.");
+                    }
+                    else
+                    {
+                        addedToMesh = true;
+                    }
+                }
+
+                lock (state.Gate)
+                {
+                    state.Connected = true;
+                    state.ConnectedEndpoint = winner.Endpoint;
+                    state.Session = winner.Session;
+                    state.WorkerRunning = false;
+                }
+                keepWinner = true;
+                string stateDescription = _virtualNetwork is null
+                    ? "TUN is disabled"
+                    : addedToMesh ? "virtual IPv4 forwarding is active" : "no virtual route is installed";
+                _log($"Secure UDP peer session established with peer {peerId} at {winner.Endpoint}; {stateDescription}.");
+                return;
             }
         }
         catch (Exception exception) when (exception is CryptographicException or ObjectDisposedException)
         {
             _log($"Peer {peerId} connection setup failed: {exception.Message}");
         }
-        catch (OperationCanceledException) when (_lifetimeToken.IsCancellationRequested || state.Lifetime.IsCancellationRequested)
+        catch (OperationCanceledException) when (token.IsCancellationRequested)
         {
             // Expected when a peer leaves or the daemon shuts down.
         }
@@ -234,11 +294,47 @@ public sealed class PeerConnectionCoordinator : IAsyncDisposable
         }
         finally
         {
+            raceCancellation.Cancel();
+            if (active.Count > 0)
+            {
+                try
+                {
+                    CandidateConnection?[] completed = await Task.WhenAll(active).ConfigureAwait(false);
+                    foreach (CandidateConnection? duplicate in completed)
+                        if (duplicate is not null)
+                            await _hubs[duplicate.Endpoint.AddressFamily].RemoveAsync(duplicate.Endpoint).ConfigureAwait(false);
+                }
+                catch (OperationCanceledException) when (raceCancellation.IsCancellationRequested)
+                {
+                    // Losing candidate checks are expected to stop after a winner or shutdown.
+                }
+            }
+            if (winner is not null && !keepWinner)
+                await _hubs[winner.Endpoint.AddressFamily].RemoveAsync(winner.Endpoint).ConfigureAwait(false);
+            try { await waitSignalTask.ConfigureAwait(false); }
+            catch (OperationCanceledException) { }
+            catch (ObjectDisposedException) { }
             lock (state.Gate)
             {
                 if (!state.Connected)
                     state.WorkerRunning = false;
             }
+        }
+    }
+
+    private async Task<CandidateConnection?> TryConnectCandidateWithCleanupAsync(
+        ulong peerId,
+        IPEndPoint endpoint,
+        byte[] remoteIdentity,
+        CancellationToken cancellationToken)
+    {
+        try
+        {
+            return await TryConnectCandidateAsync(peerId, endpoint, remoteIdentity, cancellationToken).ConfigureAwait(false);
+        }
+        finally
+        {
+            CryptographicOperations.ZeroMemory(remoteIdentity);
         }
     }
 
@@ -254,10 +350,15 @@ public sealed class PeerConnectionCoordinator : IAsyncDisposable
                 return null;
             PeerHandshake handshake = _identity.CreateHandshake(
                 _localPeerId, peerId, CreatePairSessionId(_networkId, _localPeerId, peerId));
-            Func<ReadOnlyMemory<byte>, ValueTask> packetHandler = _virtualNetwork is null
+                        Func<ReadOnlyMemory<byte>, ValueTask> packetHandler = _virtualNetwork is null
                 ? static _ => ValueTask.CompletedTask
                 : _virtualNetwork.CreatePeerPacketHandler(peerId);
-            UdpPeerSession session = hub.CreateSession(endpoint, handshake, remoteIdentity, packetHandler);
+            UdpPeerSession session = hub.CreateSession(endpoint, handshake, remoteIdentity, packetHandler,
+                payload =>
+                {
+                    _onApplicationMessage?.Invoke(peerId, payload);
+                    return ValueTask.CompletedTask;
+                });
             await hub.ConnectAsync(session, CandidateTimeout, cancellationToken).ConfigureAwait(false);
             if (cancellationToken.IsCancellationRequested)
             {
@@ -278,12 +379,21 @@ public sealed class PeerConnectionCoordinator : IAsyncDisposable
     {
         if (!_peers.TryRemove(peerId, out PeerState? state))
             return;
+        Task? workerTask;
+        lock (state.Gate)
+        {
+            state.Disposed = true;
+            workerTask = state.WorkerTask;
+        }
         state.Lifetime.Cancel();
         IPEndPoint? connectedEndpoint;
-        if (state.WorkerTask is not null)
-            await state.WorkerTask.ConfigureAwait(false);
+        if (workerTask is not null)
+            await workerTask.ConfigureAwait(false);
         lock (state.Gate)
+        {
             connectedEndpoint = state.ConnectedEndpoint;
+            state.Session = null;
+        }
         if (_virtualNetwork is not null)
             await _virtualNetwork.Mesh.RemovePeerAsync(peerId).ConfigureAwait(false);
         if (connectedEndpoint is not null && _hubs.TryGetValue(connectedEndpoint.AddressFamily, out UdpPeerHub? hub))
@@ -294,6 +404,7 @@ public sealed class PeerConnectionCoordinator : IAsyncDisposable
                 CryptographicOperations.ZeroMemory(state.PublicKey);
             state.PublicKey = null;
         }
+        state.CandidateSignal.Dispose();
         state.Lifetime.Dispose();
     }
 
@@ -347,10 +458,13 @@ public sealed class PeerConnectionCoordinator : IAsyncDisposable
     {
         public object Gate { get; } = new();
         public List<IPEndPoint> Candidates { get; } = [];
+        public SemaphoreSlim CandidateSignal { get; } = new(0);
         public byte[]? PublicKey { get; set; }
         public bool WorkerRunning { get; set; }
         public bool Connected { get; set; }
+        public bool Disposed { get; set; }
         public IPEndPoint? ConnectedEndpoint { get; set; }
+        public UdpPeerSession? Session { get; set; }
         public CancellationTokenSource Lifetime { get; } = new();
         public Task? WorkerTask { get; set; }
     }

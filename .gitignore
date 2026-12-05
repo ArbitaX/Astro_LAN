@@ -14,3 +14,7 @@
 
 # Rider settings
 .idea/
+publish/
+*.DotSettings.user
+publish/
+*.DotSettings.user
