@@ -40,8 +40,7 @@ jobs:
           cat app.log
           # 124 = still running when the timeout stopped it, i.e. the window came up and did not crash.
           if [ "$code" != 124 ]; then
-            body="$(tail -n 30 app.log | cut -c1-220 | sed 's/%/%25/g; s//%0D/g' | sed -z 's/
-/%0A/g')"
+            body="$(tail -n 30 app.log | cut -c1-220 | sed 's/%/%25/g' | tr -d '\r' | sed -z 's/\n/%0A/g')"
             echo "::error title=App start (exit $code)::$body"
             exit 1
           fi
