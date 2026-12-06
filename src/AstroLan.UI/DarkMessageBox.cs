@@ -31,6 +31,7 @@ internal static class DarkMessageBox
             Foreground = Brush("PrimaryText"),
             Opacity = 0
         };
+        TextOptions.SetTextFormattingMode(window, TextFormattingMode.Display);
         if (owner is { IsLoaded: true })
             window.Owner = owner;
 

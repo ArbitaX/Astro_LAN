@@ -5,7 +5,8 @@
         Title="Astro LAN" Width="1120" Height="790" MinWidth="940" MinHeight="680"
         WindowStyle="None" ResizeMode="CanResize"
         WindowStartupLocation="CenterScreen" Background="{DynamicResource WindowBackground}"
-        Foreground="{DynamicResource PrimaryText}" Icon="pack://application:,,,/Assets/astro-lan.ico" Closing="Window_Closing">
+        Foreground="{DynamicResource PrimaryText}" Icon="pack://application:,,,/Assets/astro-lan.ico" Closing="Window_Closing"
+        TextOptions.TextFormattingMode="Display" TextOptions.TextRenderingMode="ClearType">
     <shell:WindowChrome.WindowChrome>
         <shell:WindowChrome CaptionHeight="38" ResizeBorderThickness="6" CornerRadius="8"
                             GlassFrameThickness="0" UseAeroCaptionButtons="False" />
@@ -132,12 +133,17 @@
                                 </Ellipse>
                                 <Ellipse x:Name="PowerGlow" Fill="#22FFFFFF" Opacity="0" />
                                 <StackPanel x:Name="PowerFullContent" HorizontalAlignment="Center" VerticalAlignment="Center">
-                                    <TextBlock x:Name="PowerIcon" Text="⏻" FontSize="34" Foreground="White" HorizontalAlignment="Center" />
+                                    <!-- Vector power symbol: the ⏻ character (Unicode 9) is missing from Windows 10 fonts. -->
+                                    <Path x:Name="PowerIcon" Width="30" Height="30" Stretch="Uniform" Stroke="White" StrokeThickness="2.4"
+                                          StrokeStartLineCap="Round" StrokeEndLineCap="Round" HorizontalAlignment="Center" Margin="0,2,0,2"
+                                          Data="M 6.3,5.2 A 8.5,8.5 0 1 0 15.7,5.2 M 11,1.5 L 11,10.5" />
                                     <TextBlock x:Name="PowerButtonText" Text="Start network" FontSize="12" FontWeight="SemiBold" Foreground="White"
                                                HorizontalAlignment="Center" TextAlignment="Center" TextWrapping="Wrap" MaxWidth="100" Margin="0,2,0,0" />
                                 </StackPanel>
-                                <TextBlock x:Name="PowerCompactGlyph" Text="⏻" FontSize="64" Foreground="White" Opacity="0"
-                                           HorizontalAlignment="Center" VerticalAlignment="Center" Margin="0,0,0,6" />
+                                <Path x:Name="PowerCompactGlyph" Width="58" Height="58" Stretch="Uniform" Stroke="White" StrokeThickness="4.5"
+                                      StrokeStartLineCap="Round" StrokeEndLineCap="Round" Opacity="0"
+                                      HorizontalAlignment="Center" VerticalAlignment="Center"
+                                      Data="M 6.3,5.2 A 8.5,8.5 0 1 0 15.7,5.2 M 11,1.5 L 11,10.5" />
                             </Grid>
                             <StackPanel HorizontalAlignment="Left" VerticalAlignment="Center" Margin="0,0,0,0">
                                 <TextBlock x:Name="SessionLabelText" Text="SESSION" Foreground="{DynamicResource MutedText}" FontSize="9" />

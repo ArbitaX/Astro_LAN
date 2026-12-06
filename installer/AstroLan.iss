@@ -21,6 +21,8 @@ SolidCompression=yes
 ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
 PrivilegesRequired=admin
+; .NET 10 needs Windows 10 version 1607 (build 14393) or newer.
+MinVersion=10.0.14393
 UninstallDisplayIcon={app}\AstroLan.UI.exe
 
 [Tasks]

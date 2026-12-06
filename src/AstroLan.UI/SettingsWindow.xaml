@@ -4,7 +4,8 @@
         xmlns:shell="clr-namespace:System.Windows.Shell;assembly=PresentationFramework"
         Title="Astro LAN Settings" Width="460" Height="550" ResizeMode="NoResize" WindowStyle="None"
         WindowStartupLocation="CenterOwner" Background="{DynamicResource WindowBackground}"
-        Foreground="{DynamicResource PrimaryText}" Icon="pack://application:,,,/Assets/astro-lan.ico">
+        Foreground="{DynamicResource PrimaryText}" Icon="pack://application:,,,/Assets/astro-lan.ico"
+        TextOptions.TextFormattingMode="Display" TextOptions.TextRenderingMode="ClearType">
     <shell:WindowChrome.WindowChrome>
         <shell:WindowChrome CaptionHeight="36" ResizeBorderThickness="0" CornerRadius="8"
                             GlassFrameThickness="0" UseAeroCaptionButtons="False" />
