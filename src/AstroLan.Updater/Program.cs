@@ -13,6 +13,7 @@ try
 
     try { Process.GetProcessById(processId).WaitForExit(120_000); }
     catch (ArgumentException) { }
+    StopLeftoverProcesses(target);
 
     string stage = target + ".update-" + Guid.NewGuid().ToString("N");
     string backup = target + ".previous-" + Guid.NewGuid().ToString("N");
@@ -83,9 +84,38 @@ static void RestartApplication(string executable, string workingDirectory)
     Process.Start(new ProcessStartInfo(executable) { UseShellExecute = true, WorkingDirectory = workingDirectory });
 }
 
+// A network component left running from the install folder would keep its files locked.
+static void StopLeftoverProcesses(string installFolder)
+{
+    string prefix = installFolder.TrimEnd(Path.DirectorySeparatorChar) + Path.DirectorySeparatorChar;
+    foreach (string name in new[] { "AstroLan.Daemon", "AstroLan.UI" })
+    {
+        foreach (Process process in Process.GetProcessesByName(name))
+        {
+            using (process)
+            {
+                try
+                {
+                    string? path = process.MainModule?.FileName;
+                    if (path is null || !path.StartsWith(prefix, StringComparison.OrdinalIgnoreCase))
+                        continue;
+                    process.Kill(entireProcessTree: true);
+                    process.WaitForExit(10_000);
+                }
+                catch (Exception ex) when (ex is InvalidOperationException or System.ComponentModel.Win32Exception or NotSupportedException)
+                {
+                    // Already exited, or not ours to inspect.
+                }
+            }
+        }
+    }
+}
+
 static void MoveDirectoryWithRetry(string source, string destination)
 {
-    const int maxAttempts = 12;
+    // Explorer (reading the exe icon for shortcuts) and antivirus scans briefly lock files in the folder;
+    // keep retrying for about 30 seconds instead of failing the whole update.
+    const int maxAttempts = 60;
     for (int attempt = 1; ; attempt++)
     {
         try
@@ -95,7 +125,7 @@ static void MoveDirectoryWithRetry(string source, string destination)
         }
         catch (Exception ex) when (attempt < maxAttempts && ex is IOException or UnauthorizedAccessException)
         {
-            Thread.Sleep(250);
+            Thread.Sleep(500);
         }
     }
 }
