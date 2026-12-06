@@ -44,3 +44,7 @@ jobs:
             echo "::error title=App start (exit $code)::$body"
             exit 1
           fi
+      - name: Build the per-user tarball (Bazzite / Fedora Atomic)
+        run: bash linux/packaging/build-tarball.sh 0.0.0-ci "$PWD/out"
+      - name: Install and start on Fedora (Bazzite base)
+        run: docker run --rm -v "$PWD:/repo" -w /repo fedora:latest bash tests/linux/fedora-install-test.sh /repo/out/astrolan_0.0.0-ci_linux-x64.tar.gz

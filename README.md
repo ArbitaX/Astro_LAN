@@ -13,6 +13,15 @@ Make your virtual LAN.
   ```
 
   The package grants the network component `CAP_NET_ADMIN`, so the virtual network (TUN) works without running the app as root. Windows and Linux users can play together.
+- **Bazzite / Fedora Atomic / SteamOS / any x64 Linux:** download `astrolan_<version>_linux-x64.tar.gz`, then:
+
+  ```bash
+  tar -xzf astrolan_<version>_linux-x64.tar.gz
+  cd astrolan_<version>_linux-x64
+  ./install.sh
+  ```
+
+  It installs for your user only (`~/.local/share/astrolan`): no `rpm-ostree`, no reboot. A menu entry appears in GNOME/KDE, and it asks once for your password to allow the virtual network. Remove it with `./uninstall.sh`.
 
 ## Project layout
 

@@ -71,3 +71,9 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: gh release upload "$GITHUB_REF_NAME" out/astrolan_*_amd64.deb --clobber
+      - name: Build the per-user tarball (Bazzite / Fedora Atomic)
+        run: bash linux/packaging/build-tarball.sh "${GITHUB_REF_NAME#v}" "$PWD/out"
+      - name: Attach the tarball to the release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: gh release upload "$GITHUB_REF_NAME" out/astrolan_*_linux-x64.tar.gz --clobber
