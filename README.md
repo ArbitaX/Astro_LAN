@@ -2,6 +2,25 @@
 
 Make your virtual LAN.
 
+## Install
+
+- **Windows 10/11:** download `AstroLAN-Setup-<version>-win-x64.exe` from [Releases](https://github.com/ArbitaX/Astrolan/releases/latest). Later updates install from the app's *Check updates* button.
+- **Debian / Ubuntu / Linux Mint (x64):** download `astrolan_<version>_amd64.deb` from [Releases](https://github.com/ArbitaX/Astrolan/releases/latest), then:
+
+  ```bash
+  sudo apt install ./astrolan_<version>_amd64.deb
+  astrolan
+  ```
+
+  The package grants the network component `CAP_NET_ADMIN`, so the virtual network (TUN) works without running the app as root. Windows and Linux users can play together.
+
+## Project layout
+
+- `src/` — shared core (crypto, UDP transport, daemon, TUN: Wintun on Windows, `/dev/net/tun` on Linux) and the Windows WPF app.
+- `linux/AstroLan.Linux.UI` — the Linux desktop app (Avalonia). It shares settings and translations with the Windows app.
+- `linux/packaging` — `.deb` build script, desktop entry and post-install script.
+- `tests/linux` — end-to-end Linux tests run by GitHub Actions (two daemons in network namespaces connect with invite codes and ping each other over TUN).
+
 ## Current runnable pieces
 
 - `Arsto LAN.exe` is the original C++ stub and exits immediately.
