@@ -95,7 +95,10 @@ echo "CHAT|$(printf 'Host\nhello from linux' | base64 -w0)" >&3
 wait_for "$work/guest.log" '^Chat message: 1001|'
 
 # The private identity key must be readable by its owner only.
-mode="$(stat -c %a "$work/a/.local/share/AstroLan/peer-identity.json")"
+identity_file="$(find "$work/a" -name peer-identity.json -print -quit)"
+[ -n "$identity_file" ] || fail "identity file was not created under $work/a"
+echo "Identity file: $identity_file"
+mode="$(stat -c %a "$identity_file")"
 if [ "$mode" != "600" ]; then fail "identity file mode is $mode, expected 600"; fi
 
 show_logs
