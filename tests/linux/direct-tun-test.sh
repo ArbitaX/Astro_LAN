@@ -19,15 +19,29 @@ show_logs() {
     echo "----- guest log -----"; cat "$work/guest.log" || true
 }
 
+# Job logs need a GitHub login to read, but annotations are public: publish the log tails as annotations.
+annotate() {
+    local title="$1" file="$2" body
+    [ -f "$file" ] || return 0
+    body="$(tail -n 40 "$file" | cut -c1-220 | sed 's/%/%25/g; s/\r/%0D/g' | sed -z 's/\n/%0A/g')"
+    echo "::error title=$title::$body"
+}
+
+fail() {
+    echo "::error title=Test failure::$1"
+    annotate "host log" "$work/host.log"
+    annotate "guest log" "$work/guest.log"
+    show_logs
+    exit 1
+}
+
 wait_for() {
     local file="$1" pattern="$2"
     for _ in $(seq 1 60); do
         if grep -q -- "$pattern" "$file" 2>/dev/null; then return 0; fi
         sleep 1
     done
-    echo "FAIL: timed out waiting for '$pattern' in $(basename "$file")"
-    show_logs
-    exit 1
+    fail "timed out waiting for '$pattern' in $(basename "$file")"
 }
 
 # Two "computers" on one virtual LAN cable.
@@ -72,8 +86,8 @@ guest_ip="$(grep -m1 'is reachable at virtual address' "$work/host.log" | sed -E
 host_ip="$(grep -m1 'is reachable at virtual address' "$work/guest.log" | sed -E 's/.*virtual address ([0-9.]+)\..*/\1/')"
 echo "Host sees guest at $guest_ip; guest sees host at $host_ip"
 ip -n alA addr show
-if ! ip netns exec alA ping -c 3 -W 2 "$guest_ip"; then echo "FAIL: host cannot ping guest"; show_logs; exit 1; fi
-if ! ip netns exec alB ping -c 3 -W 2 "$host_ip";  then echo "FAIL: guest cannot ping host"; show_logs; exit 1; fi
+if ! ip netns exec alA ping -c 3 -W 2 "$guest_ip"; then fail "host cannot ping guest $guest_ip"; fi
+if ! ip netns exec alB ping -c 3 -W 2 "$host_ip";  then fail "guest cannot ping host $host_ip"; fi
 
 # Encrypted chat over the direct session.
 echo "CHAT|$(printf 'Host\nhello from linux' | base64 -w0)" >&3
@@ -81,7 +95,7 @@ wait_for "$work/guest.log" '^Chat message: 1001|'
 
 # The private identity key must be readable by its owner only.
 mode="$(stat -c %a "$work/a/.local/share/AstroLan/peer-identity.json")"
-if [ "$mode" != "600" ]; then echo "FAIL: identity file mode is $mode, expected 600"; exit 1; fi
+if [ "$mode" != "600" ]; then fail "identity file mode is $mode, expected 600"; fi
 
 show_logs
 echo "PASS: invite codes, TUN, ping both ways, chat, identity file permissions"

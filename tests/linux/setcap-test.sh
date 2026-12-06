@@ -25,5 +25,10 @@ kill "$pid" 2>/dev/null || true
 cat "$work/log"
 sudo setcap -r "$DAEMON" || true
 
-if [ "$ok" != 1 ]; then echo "FAIL: unprivileged daemon could not create the TUN interface"; exit 1; fi
+if [ "$ok" != 1 ]; then
+    body="$(tail -n 40 "$work/log" | cut -c1-220 | sed 's/%/%25/g; s/\r/%0D/g' | sed -z 's/\n/%0A/g')"
+    echo "::error title=setcap daemon log::$body"
+    echo "FAIL: unprivileged daemon could not create the TUN interface"
+    exit 1
+fi
 echo "PASS: TUN works without root when the daemon has CAP_NET_ADMIN"
