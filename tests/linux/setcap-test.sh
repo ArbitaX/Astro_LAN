@@ -2,6 +2,7 @@
 # The .deb grants CAP_NET_ADMIN to the daemon so users do not need root. Check that an unprivileged user
 # can then create the TUN interface. Needs sudo only for setcap and cleanup.
 set -euo pipefail
+trap 'echo "::error title=Script error::line $LINENO: $BASH_COMMAND (exit $?)"' ERR
 
 DAEMON="$1"
 work="$(mktemp -d)"

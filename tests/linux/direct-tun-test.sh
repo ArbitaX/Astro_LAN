@@ -2,6 +2,7 @@
 # End-to-end test on Linux (run as root): two daemons in separate network namespaces, joined by a veth
 # "cable", connect with invite codes only (no server), bring up TUN interfaces and ping each other.
 set -euo pipefail
+trap 'echo "::error title=Script error::line $LINENO: $BASH_COMMAND (exit $?)"' ERR
 
 DAEMON="$1"
 work="$(mktemp -d)"
