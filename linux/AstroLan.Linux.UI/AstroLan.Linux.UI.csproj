@@ -1,0 +1,44 @@
+﻿<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net10.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+    <AssemblyName>astrolan</AssemblyName>
+    <RootNamespace>AstroLan.Linux.UI</RootNamespace>
+    <Version>0.1.1</Version>
+    <AvaloniaUseCompiledBindingsByDefault>true</AvaloniaUseCompiledBindingsByDefault>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Avalonia" Version="12.2.1" />
+    <PackageReference Include="Avalonia.Desktop" Version="12.2.1" />
+    <PackageReference Include="Avalonia.Fonts.Inter" Version="12.2.1" />
+    <PackageReference Include="Avalonia.Themes.Fluent" Version="12.2.1" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <!-- Shared with the Windows app: same settings file format and translations. -->
+    <Compile Include="..\..\src\AstroLan.UI\AppSettings.cs" Link="Shared\AppSettings.cs" />
+    <Compile Include="..\..\src\AstroLan.UI\Localization.cs" Link="Shared\Localization.cs" />
+    <ProjectReference Include="..\..\src\AstroLan.Core\AstroLan.Core.csproj" />
+    <ProjectReference Include="..\..\src\AstroLan.Daemon\AstroLan.Daemon.csproj" ReferenceOutputAssembly="false" />
+    <AvaloniaResource Include="..\..\src\AstroLan.UI\Assets\astro-symbol.png" Link="Assets\astro-symbol.png" />
+  </ItemGroup>
+
+  <!-- For local runs: put the daemon build beside the app (the .deb build publishes it separately). -->
+  <Target Name="CopyDaemonPayload" AfterTargets="Build">
+    <MSBuild Projects="$(MSBuildThisFileDirectory)..\..\src\AstroLan.Daemon\AstroLan.Daemon.csproj"
+             Targets="GetTargetPath" Properties="Configuration=$(Configuration);TargetFramework=net10.0">
+      <Output TaskParameter="TargetOutputs" ItemName="DaemonTargetPath" />
+    </MSBuild>
+    <PropertyGroup>
+      <DaemonOutputDirectory>@(DaemonTargetPath->'%(RootDir)%(Directory)')</DaemonOutputDirectory>
+    </PropertyGroup>
+    <ItemGroup>
+      <DaemonPayload Include="$(DaemonOutputDirectory)*" />
+    </ItemGroup>
+    <Copy SourceFiles="@(DaemonPayload)" DestinationFolder="$(OutDir)daemon" SkipUnchangedFiles="true" />
+  </Target>
+</Project>

@@ -1,0 +1,12 @@
+[Desktop Entry]
+Type=Application
+Name=Astro LAN
+GenericName=Virtual LAN
+Comment=Private virtual LAN for playing games with friends
+Comment[uk]=Приватна віртуальна мережа для ігор з друзями
+Exec=astrolan
+Icon=astrolan
+Terminal=false
+Categories=Network;Game;
+Keywords=lan;vpn;game;network;
+StartupWMClass=astrolan

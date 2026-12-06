@@ -20,3 +20,28 @@ jobs:
         run: sudo bash tests/linux/direct-tun-test.sh "$PWD/out/daemon/AstroLan.Daemon"
       - name: TUN without root via CAP_NET_ADMIN
         run: bash tests/linux/setcap-test.sh "$PWD/out/daemon/AstroLan.Daemon"
+      - name: Build the .deb package
+        run: bash linux/packaging/build-deb.sh 0.0.0-ci "$PWD/out"
+      - name: Install the .deb and check it
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq ./out/astrolan_0.0.0-ci_amd64.deb
+          getcap /opt/astrolan/daemon/AstroLan.Daemon | tee /dev/stderr | grep -q cap_net_admin
+          test -x /opt/astrolan/astrolan
+          test -f /usr/share/applications/astrolan.desktop
+          command -v astrolan
+      - name: Start the app on a virtual display
+        run: |
+          sudo apt-get install -y -qq xvfb > /dev/null
+          set +e
+          HOME="$(mktemp -d)" timeout 20 xvfb-run -a astrolan > app.log 2>&1
+          code=$?
+          set -e
+          cat app.log
+          # 124 = still running when the timeout stopped it, i.e. the window came up and did not crash.
+          if [ "$code" != 124 ]; then
+            body="$(tail -n 30 app.log | cut -c1-220 | sed 's/%/%25/g; s//%0D/g' | sed -z 's/
+/%0A/g')"
+            echo "::error title=App start (exit $code)::$body"
+            exit 1
+          fi

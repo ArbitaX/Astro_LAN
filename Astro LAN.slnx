@@ -12,4 +12,5 @@
   <Project Path="src/AstroLan.Tun/AstroLan.Tun.csproj" />
   <Project Path="src/AstroLan.UI/AstroLan.UI.csproj" />
   <Project Path="src/AstroLan.Updater/AstroLan.Updater.csproj" />
+  <Project Path="linux/AstroLan.Linux.UI/AstroLan.Linux.UI.csproj" />
 </Solution>

@@ -1,0 +1,246 @@
+<Window xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:local="using:AstroLan.Linux.UI"
+        x:Class="AstroLan.Linux.UI.MainWindow"
+        Title="Astro LAN" Width="1120" Height="790" MinWidth="940" MinHeight="660"
+        WindowStartupLocation="CenterScreen"
+        Icon="avares://astrolan/Assets/astro-symbol.png">
+    <Grid RowDefinitions="Auto,*,Auto" Margin="26,18,26,16">
+        <!-- Header -->
+        <Grid Grid.Row="0" ColumnDefinitions="Auto,*,Auto" Margin="0,0,0,18">
+            <Border Grid.Column="0" Width="44" Height="44" CornerRadius="22" ClipToBounds="True" Margin="0,0,12,0"
+                    Background="{DynamicResource AvatarBackground}">
+                <Panel>
+                    <TextBlock x:Name="OwnAvatarInitial" Text="A" FontSize="20" FontWeight="Bold"
+                               Foreground="{DynamicResource AccentSoftText}" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                    <Image x:Name="OwnAvatarImage" Stretch="UniformToFill" />
+                </Panel>
+            </Border>
+            <StackPanel Grid.Column="1" VerticalAlignment="Center">
+                <TextBlock Text="ASTRO LAN" FontSize="22" FontWeight="Bold" />
+                <TextBlock x:Name="NetworkSubtitleText" Text="Your private gaming network" Classes="muted" />
+                <TextBlock x:Name="OwnNicknameText" Text="Player" FontSize="11" Foreground="{DynamicResource AccentSoftText}" />
+            </StackPanel>
+            <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="10" VerticalAlignment="Center">
+                <Button x:Name="CheckUpdatesButton" Classes="secondary" Content="Check updates" Click="CheckUpdatesButton_Click" />
+                <Button x:Name="SettingsButton" Classes="secondary" Content="Settings" Click="SettingsButton_Click" />
+                <Border Background="{DynamicResource StatusPillBackground}" CornerRadius="16" Padding="13,8">
+                    <StackPanel Orientation="Horizontal" Spacing="8">
+                        <Ellipse x:Name="StatusDot" Width="8" Height="8" Fill="{DynamicResource StatusDotIdle}" VerticalAlignment="Center" />
+                        <TextBlock x:Name="StatusText" Text="Offline" FontSize="12" VerticalAlignment="Center" />
+                    </StackPanel>
+                </Border>
+            </StackPanel>
+        </Grid>
+
+        <Grid Grid.Row="1" ColumnDefinitions="350,18,*">
+            <!-- Left column -->
+            <ScrollViewer Grid.Column="0" VerticalScrollBarVisibility="Auto">
+                <StackPanel Margin="0,0,8,0">
+                    <!-- Connection ring with the power button on top -->
+                    <Border Classes="card">
+                        <Grid x:Name="ConnectionCard" Height="166">
+                            <Grid Width="148" Height="148" HorizontalAlignment="Center" VerticalAlignment="Center">
+                                <Ellipse Stroke="{DynamicResource RingTrack}" StrokeThickness="8" />
+                                <Ellipse x:Name="RingArc" Stroke="{DynamicResource Accent}" StrokeThickness="8" StrokeDashArray="0.74,0.26">
+                                    <Ellipse.RenderTransform>
+                                        <RotateTransform Angle="-90" />
+                                    </Ellipse.RenderTransform>
+                                </Ellipse>
+                                <StackPanel HorizontalAlignment="Center" VerticalAlignment="Center">
+                                    <TextBlock x:Name="ConnectionLabelText" Text="CONNECTION" FontSize="10" FontWeight="SemiBold"
+                                               Foreground="{DynamicResource MutedText}" HorizontalAlignment="Center" />
+                                    <TextBlock Text="●" FontSize="22" Foreground="{DynamicResource Accent}" HorizontalAlignment="Center" />
+                                    <TextBlock x:Name="ConnectionStateText" Text="Not connected" FontSize="13" FontWeight="SemiBold"
+                                               HorizontalAlignment="Center" />
+                                </StackPanel>
+                            </Grid>
+                            <Panel x:Name="PowerButton" Width="124" Height="124" Cursor="Hand" ZIndex="2"
+                                   HorizontalAlignment="Center" VerticalAlignment="Center" Background="Transparent"
+                                   PointerReleased="PowerButton_PointerReleased">
+                                <Panel.Transitions>
+                                    <Transitions>
+                                        <TransformOperationsTransition Property="RenderTransform" Duration="0:0:0.5">
+                                            <TransformOperationsTransition.Easing>
+                                                <CubicEaseInOut />
+                                            </TransformOperationsTransition.Easing>
+                                        </TransformOperationsTransition>
+                                    </Transitions>
+                                </Panel.Transitions>
+                                <Ellipse x:Name="PowerFill" Fill="{DynamicResource Accent}" />
+                                <StackPanel x:Name="PowerFullContent" HorizontalAlignment="Center" VerticalAlignment="Center">
+                                    <StackPanel.Transitions>
+                                        <Transitions>
+                                            <DoubleTransition Property="Opacity" Duration="0:0:0.25" />
+                                        </Transitions>
+                                    </StackPanel.Transitions>
+                                    <Path Width="30" Height="30" Stretch="Uniform" Stroke="White" StrokeThickness="2.4"
+                                          StrokeLineCap="Round" HorizontalAlignment="Center" Margin="0,2"
+                                          Data="M 6.3,5.2 A 8.5,8.5 0 1 0 15.7,5.2 M 11,1.5 L 11,10.5" />
+                                    <TextBlock x:Name="PowerButtonText" Text="Start network" FontSize="12" FontWeight="SemiBold"
+                                               Foreground="White" HorizontalAlignment="Center" TextAlignment="Center"
+                                               TextWrapping="Wrap" MaxWidth="100" />
+                                </StackPanel>
+                                <Path x:Name="PowerCompactGlyph" Width="58" Height="58" Stretch="Uniform" Stroke="White" StrokeThickness="4.5"
+                                      StrokeLineCap="Round" Opacity="0" HorizontalAlignment="Center" VerticalAlignment="Center"
+                                      Data="M 6.3,5.2 A 8.5,8.5 0 1 0 15.7,5.2 M 11,1.5 L 11,10.5">
+                                    <Path.Transitions>
+                                        <Transitions>
+                                            <DoubleTransition Property="Opacity" Duration="0:0:0.35" />
+                                        </Transitions>
+                                    </Path.Transitions>
+                                </Path>
+                            </Panel>
+                        </Grid>
+                    </Border>
+
+                    <!-- Room (signaling server) or invite codes (no server) -->
+                    <Border Classes="card">
+                        <StackPanel Spacing="6">
+                            <TextBlock x:Name="JoinRoomTitleText" Classes="title" Text="Join your room" />
+                            <TextBlock x:Name="RoomHintText" Classes="muted" TextWrapping="Wrap" Margin="0,0,0,8" />
+
+                            <Border x:Name="CreatedRoomPanel" Classes="inset" IsVisible="False">
+                                <StackPanel Spacing="6">
+                                    <TextBlock x:Name="CreatedRoomTitleText" FontSize="11" FontWeight="SemiBold" TextWrapping="Wrap" />
+                                    <TextBlock x:Name="CreatedLoginLabelText" Classes="muted" />
+                                    <Grid ColumnDefinitions="*,8,Auto">
+                                        <TextBox x:Name="CreatedRoomLoginBox" IsReadOnly="True" />
+                                        <Button Grid.Column="2" x:Name="CopyRoomLoginButton" Classes="accent" Click="CopyRoomLoginButton_Click" />
+                                    </Grid>
+                                    <TextBlock x:Name="CreatedPasswordLabelText" Classes="muted" />
+                                    <Grid ColumnDefinitions="*,8,Auto">
+                                        <TextBox x:Name="CreatedRoomPasswordBox" IsReadOnly="True" />
+                                        <Button Grid.Column="2" x:Name="CopyRoomPasswordButton" Classes="accent" Click="CopyRoomPasswordButton_Click" />
+                                    </Grid>
+                                    <Button x:Name="ChangeRoomButton" Classes="secondary" HorizontalAlignment="Stretch" Margin="0,4,0,0"
+                                            Click="ChangeRoomButton_Click" />
+                                </StackPanel>
+                            </Border>
+
+                            <StackPanel x:Name="RoomEntryPanel" Spacing="6">
+                                <TextBlock x:Name="RoomLoginLabelText" Classes="muted" />
+                                <TextBox x:Name="RoomLoginBox" />
+                                <TextBlock x:Name="RoomPasswordLabelText" Classes="muted" Margin="0,4,0,0" />
+                                <TextBox x:Name="RoomPasswordBox" PasswordChar="•" />
+                                <Grid ColumnDefinitions="*,10,*" Margin="0,6,0,0">
+                                    <Button x:Name="JoinRoomButton" Classes="accent" HorizontalAlignment="Stretch" Click="JoinRoomButton_Click" />
+                                    <Button Grid.Column="2" x:Name="CreateRoomButton" Classes="secondary" HorizontalAlignment="Stretch"
+                                            Click="CreateRoomButton_Click" />
+                                </Grid>
+                            </StackPanel>
+
+                            <StackPanel x:Name="DirectPanel" Spacing="6" IsVisible="False">
+                                <Button x:Name="CreateInviteButton" Classes="accent" HorizontalAlignment="Stretch" Click="CreateInviteButton_Click" />
+                                <Border x:Name="OwnInvitePanel" Classes="inset" IsVisible="False" Margin="0,6,0,0">
+                                    <StackPanel Spacing="6">
+                                        <TextBlock x:Name="OwnInviteLabelText" FontSize="11" FontWeight="SemiBold" TextWrapping="Wrap" />
+                                        <Grid ColumnDefinitions="*,8,Auto">
+                                            <TextBox x:Name="OwnInviteBox" IsReadOnly="True" />
+                                            <Button Grid.Column="2" x:Name="CopyInviteButton" Classes="accent" Click="CopyInviteButton_Click" />
+                                        </Grid>
+                                    </StackPanel>
+                                </Border>
+                                <TextBlock x:Name="FriendCodeLabelText" Classes="muted" Margin="0,6,0,0" />
+                                <TextBox x:Name="FriendCodeBox" />
+                                <Button x:Name="UseFriendCodeButton" Classes="secondary" HorizontalAlignment="Stretch" Click="UseFriendCodeButton_Click" />
+                            </StackPanel>
+                        </StackPanel>
+                    </Border>
+
+                    <!-- Virtual network (TUN) -->
+                    <Border Classes="card">
+                        <StackPanel Spacing="8">
+                            <TextBlock x:Name="VirtualAdapterTitleText" Classes="title" FontSize="15" />
+                            <CheckBox x:Name="TunCheckBox" IsCheckedChanged="TunCheckBox_Changed" />
+                            <Border Classes="inset">
+                                <StackPanel Spacing="2">
+                                    <TextBlock x:Name="OwnVirtualAddressLabelText" Classes="muted" FontSize="10" />
+                                    <TextBlock x:Name="OwnVirtualAddressText" FontSize="15" FontWeight="SemiBold" />
+                                    <TextBlock x:Name="AutoAddressHintText" Classes="muted" FontSize="10" TextWrapping="Wrap" />
+                                </StackPanel>
+                            </Border>
+                            <TextBlock x:Name="TunHintText" Classes="muted" FontSize="10" TextWrapping="Wrap" />
+                            <TextBlock x:Name="GamePortsLabelText" Classes="muted" FontSize="10" />
+                            <TextBox x:Name="DiscoveryPortsBox" />
+                        </StackPanel>
+                    </Border>
+                </StackPanel>
+            </ScrollViewer>
+
+            <!-- Right column: chat -->
+            <Border Grid.Column="2" Classes="card" Margin="0">
+                <Grid RowDefinitions="Auto,Auto,*,Auto,Auto">
+                    <Grid ColumnDefinitions="Auto,*,Auto" Margin="0,0,0,12">
+                        <Border Width="38" Height="38" CornerRadius="19" Background="{DynamicResource IconBadgeBackground}" Margin="0,0,11,0">
+                            <TextBlock Text="✦" FontSize="18" Foreground="{DynamicResource AccentSoftText}"
+                                       HorizontalAlignment="Center" VerticalAlignment="Center" />
+                        </Border>
+                        <StackPanel Grid.Column="1" VerticalAlignment="Center">
+                            <TextBlock x:Name="RoomChatTitleText" FontSize="16" FontWeight="SemiBold" />
+                            <TextBlock x:Name="RoomChatSubtitleText" Classes="muted" />
+                        </StackPanel>
+                        <Border Grid.Column="2" Background="{DynamicResource BadgeBackground}" CornerRadius="12" Padding="10,6" VerticalAlignment="Center">
+                            <TextBlock x:Name="ChatBadgeText" FontSize="9" FontWeight="SemiBold" Foreground="{DynamicResource AccentSoftText}" />
+                        </Border>
+                    </Grid>
+
+                    <StackPanel Grid.Row="1" Spacing="8" Margin="0,0,0,10">
+                        <TextBlock x:Name="ParticipantCountText" FontSize="10" FontWeight="SemiBold" Foreground="{DynamicResource MutedText}" />
+                        <ItemsControl x:Name="ParticipantList" x:DataType="local:PeerEntry">
+                            <ItemsControl.ItemsPanel>
+                                <ItemsPanelTemplate>
+                                    <WrapPanel Orientation="Horizontal" />
+                                </ItemsPanelTemplate>
+                            </ItemsControl.ItemsPanel>
+                            <ItemsControl.ItemTemplate>
+                                <DataTemplate x:DataType="local:PeerEntry">
+                                    <StackPanel Width="64" Margin="0,0,8,0" Spacing="4">
+                                        <Border Width="48" Height="48" CornerRadius="24" ClipToBounds="True" HorizontalAlignment="Center"
+                                                Background="{DynamicResource AvatarBackground}" BorderBrush="{DynamicResource AvatarBorder}" BorderThickness="1">
+                                            <Panel>
+                                                <TextBlock Text="{Binding Initial}" FontWeight="Bold" Foreground="{DynamicResource AccentSoftText}"
+                                                           HorizontalAlignment="Center" VerticalAlignment="Center" />
+                                                <Image Source="{Binding Avatar}" Stretch="UniformToFill" />
+                                            </Panel>
+                                        </Border>
+                                        <TextBlock Text="{Binding Nickname}" FontSize="10" HorizontalAlignment="Center" TextTrimming="CharacterEllipsis" />
+                                    </StackPanel>
+                                </DataTemplate>
+                            </ItemsControl.ItemTemplate>
+                        </ItemsControl>
+                    </StackPanel>
+
+                    <ScrollViewer Grid.Row="2" x:Name="ChatScroll" VerticalScrollBarVisibility="Auto">
+                        <ItemsControl x:Name="ChatMessagesList">
+                            <ItemsControl.ItemTemplate>
+                                <DataTemplate x:DataType="local:ChatEntry">
+                                    <Border Classes="bubble" Classes.own="{Binding IsOwn}">
+                                        <StackPanel Spacing="2">
+                                            <TextBlock Text="{Binding Sender}" FontSize="10" FontWeight="SemiBold" Foreground="{DynamicResource AccentSoftText}" />
+                                            <SelectableTextBlock Text="{Binding Text}" TextWrapping="Wrap" FontSize="13" />
+                                        </StackPanel>
+                                    </Border>
+                                </DataTemplate>
+                            </ItemsControl.ItemTemplate>
+                        </ItemsControl>
+                    </ScrollViewer>
+
+                    <Border Grid.Row="3" Background="{DynamicResource InsetBackground}" CornerRadius="12" Padding="10" Margin="0,10,0,12">
+                        <Grid ColumnDefinitions="*,10,Auto">
+                            <TextBox x:Name="ChatInputBox" AcceptsReturn="False" IsEnabled="False" KeyDown="ChatInputBox_KeyDown" />
+                            <Button Grid.Column="2" x:Name="ChatSendButton" Classes="accent" Content="➤" IsEnabled="False" Click="ChatSendButton_Click" />
+                        </Grid>
+                    </Border>
+
+                    <Expander Grid.Row="4" x:Name="ActivityExpander" IsExpanded="True" HorizontalAlignment="Stretch">
+                        <TextBox x:Name="LogBox" IsReadOnly="True" TextWrapping="Wrap" AcceptsReturn="True" Height="170"
+                                 FontFamily="monospace" FontSize="10" Background="{DynamicResource LogBackground}" />
+                    </Expander>
+                </Grid>
+            </Border>
+        </Grid>
+
+        <TextBlock Grid.Row="2" x:Name="FooterText" Classes="muted" FontSize="10" Margin="0,12,0,0" />
+    </Grid>
+</Window>

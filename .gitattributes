@@ -1,2 +1,4 @@
 # Shell scripts run on Linux CI and in the .deb: keep LF line endings.
 *.sh text eol=lf
+linux/packaging/postinst text eol=lf
+*.desktop text eol=lf

@@ -1,0 +1,67 @@
+<Window xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        x:Class="AstroLan.Linux.UI.SettingsWindow"
+        Title="Astro LAN Settings" Width="470" Height="640" CanResize="False"
+        WindowStartupLocation="CenterOwner" ShowInTaskbar="False">
+    <Grid RowDefinitions="Auto,*,Auto" Margin="24">
+        <StackPanel Margin="0,0,0,16">
+            <TextBlock x:Name="SettingsTitleText" FontSize="21" FontWeight="Bold" />
+            <TextBlock x:Name="SettingsDescriptionText" Classes="muted" Margin="0,4,0,0" />
+        </StackPanel>
+
+        <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto">
+            <StackPanel Spacing="6" Margin="0,0,10,0">
+                <TextBlock x:Name="LanguageLabel" Classes="muted" />
+                <ComboBox x:Name="LanguageBox" HorizontalAlignment="Stretch" SelectionChanged="LanguageBox_SelectionChanged">
+                    <ComboBoxItem Tag="en">English</ComboBoxItem>
+                    <ComboBoxItem Tag="uk">Українська</ComboBoxItem>
+                </ComboBox>
+
+                <TextBlock x:Name="ThemeLabel" Classes="muted" Margin="0,8,0,0" />
+                <ComboBox x:Name="ThemeBox" HorizontalAlignment="Stretch" SelectionChanged="ThemeBox_SelectionChanged">
+                    <ComboBoxItem Tag="dark">Dark</ComboBoxItem>
+                    <ComboBoxItem Tag="light">Light</ComboBoxItem>
+                </ComboBox>
+
+                <TextBlock x:Name="NicknameLabel" Classes="muted" Margin="0,8,0,0" />
+                <TextBox x:Name="NicknameBox" MaxLength="24" />
+
+                <TextBlock x:Name="AvatarLabel" Classes="muted" Margin="0,8,0,0" />
+                <StackPanel Orientation="Horizontal" Spacing="12">
+                    <Border Width="68" Height="68" CornerRadius="34" ClipToBounds="True" Background="{DynamicResource AvatarBackground}">
+                        <Panel>
+                            <TextBlock x:Name="AvatarInitial" FontSize="28" FontWeight="Bold" Foreground="{DynamicResource AccentSoftText}"
+                                       HorizontalAlignment="Center" VerticalAlignment="Center" />
+                            <Image x:Name="AvatarPreview" Stretch="UniformToFill" />
+                        </Panel>
+                    </Border>
+                    <StackPanel VerticalAlignment="Center" Spacing="6">
+                        <StackPanel Orientation="Horizontal" Spacing="8">
+                            <Button x:Name="ChooseAvatarButton" Classes="accent" Click="ChooseAvatarButton_Click" />
+                            <Button x:Name="DefaultAvatarButton" Classes="secondary" Click="DefaultAvatarButton_Click" />
+                        </StackPanel>
+                        <TextBlock x:Name="AvatarHintText" Classes="muted" FontSize="10" />
+                    </StackPanel>
+                </StackPanel>
+
+                <CheckBox x:Name="UseInviteCodesCheckBox" Margin="0,10,0,0" IsCheckedChanged="UseInviteCodesCheckBox_Changed" />
+                <TextBlock x:Name="UseInviteCodesHintText" Classes="muted" TextWrapping="Wrap" />
+
+                <TextBlock x:Name="SignalingServerLabel" Classes="muted" Margin="0,8,0,0" />
+                <TextBox x:Name="SignalingAddressBox" />
+                <TextBlock x:Name="SignalingHintText" Classes="muted" TextWrapping="Wrap" />
+                <CheckBox x:Name="TrustRoomMembersCheckBox" />
+
+                <TextBlock x:Name="PeerIdLabel" Classes="muted" Margin="0,8,0,0" />
+                <TextBox x:Name="PeerIdBox" IsReadOnly="True" />
+                <TextBlock x:Name="NetworkIdLabel" Classes="muted" Margin="0,8,0,0" />
+                <TextBox x:Name="NetworkIdBox" IsReadOnly="True" />
+            </StackPanel>
+        </ScrollViewer>
+
+        <StackPanel Grid.Row="2" Orientation="Horizontal" HorizontalAlignment="Right" Spacing="10" Margin="0,16,0,0">
+            <Button x:Name="CancelButton" Classes="secondary" MinWidth="90" IsCancel="True" Click="CancelButton_Click" />
+            <Button x:Name="SaveButton" Classes="accent" MinWidth="90" IsDefault="True" Click="SaveButton_Click" />
+        </StackPanel>
+    </Grid>
+</Window>

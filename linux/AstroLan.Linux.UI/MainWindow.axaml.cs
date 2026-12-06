@@ -1,0 +1,643 @@
+using System.Collections.ObjectModel;
+using System.Diagnostics;
+using System.Globalization;
+using System.Net;
+using System.Net.Http.Json;
+using System.Security.Cryptography;
+using System.Text;
+using System.Text.Json.Serialization;
+using AstroLan.Core;
+using AstroLan.UI;
+using Avalonia;
+using Avalonia.Controls;
+using Avalonia.Input;
+using Avalonia.Input.Platform;
+using Avalonia.Interactivity;
+using Avalonia.Media;
+using Avalonia.Media.Imaging;
+using Avalonia.Media.Transformation;
+using Avalonia.Threading;
+
+namespace AstroLan.Linux.UI;
+
+public sealed record PeerEntry(ulong PeerId, string Nickname, Bitmap? Avatar)
+{
+    public string Initial => Nickname.Length == 0 ? "?" : Nickname[..1].ToUpperInvariant();
+}
+
+public sealed record ChatEntry(string Sender, string Text, bool IsOwn);
+
+public partial class MainWindow : Window
+{
+    private const string ReleasesApi = "https://api.github.com/repos/ArbitaX/Astrolan/releases/latest";
+    private const string ReleasesPage = "https://github.com/ArbitaX/Astrolan/releases/latest";
+    private static readonly HttpClient Http = new() { Timeout = TimeSpan.FromSeconds(90) };
+
+    private AppSettings _settings;
+    private readonly DaemonSession _daemon = new();
+    private readonly ObservableCollection<PeerEntry> _participants = [];
+    private readonly ObservableCollection<ChatEntry> _chatMessages = [];
+    private readonly StringBuilder _log = new();
+    private RoomGrant? _roomGrant;
+    private DirectLaunch? _directLaunch;
+    private bool _roomRequestInProgress;
+    private bool _ringCompact;
+    private bool _allowClose;
+
+    private sealed record DirectLaunch(string? NetworkId, string? Invite);
+    private sealed record RoomCredentialRequest(string Login, string Password);
+    private sealed record RoomGrant(string NetworkId, string JoinToken, string? OwnerToken = null);
+    private sealed record RoomDeleteRequest(string NetworkId, string OwnerToken);
+    private sealed record RoomApiError(string? Error);
+    private sealed record GithubRelease([property: JsonPropertyName("tag_name")] string TagName);
+
+    // Parameterless constructor for the Avalonia designer/XAML loader.
+    public MainWindow() : this(AppSettings.Load()) { }
+
+    internal MainWindow(AppSettings settings)
+    {
+        _settings = settings;
+        InitializeComponent();
+        ParticipantList.ItemsSource = _participants;
+        ChatMessagesList.ItemsSource = _chatMessages;
+
+        _daemon.Log += (line, isError) => Dispatcher.UIThread.Post(() => AppendLog(line, isError));
+        _daemon.InviteCode += code => Dispatcher.UIThread.Post(() => ShowOwnInvite(code));
+        _daemon.ChatMessage += (_, nickname, text) => Dispatcher.UIThread.Post(() => AddChatMessage(nickname, text, isOwn: false));
+        _daemon.ChatNotDelivered += () => Dispatcher.UIThread.Post(() => AddChatMessage(L("ChatSystemSender"), L("ChatNoConnectedPeer"), isOwn: false));
+        _daemon.PeerProfile += (peerId, nickname, avatar) => Dispatcher.UIThread.Post(() =>
+            AddOrReplaceParticipant(peerId, AppSettings.IsValidNickname(nickname) ? nickname : $"Peer {peerId}", DecodeAvatar(avatar)));
+        _daemon.PeerLeft += peerId => Dispatcher.UIThread.Post(() => RemoveParticipant(peerId));
+        _daemon.Online += () => Dispatcher.UIThread.Post(() => SetStatus(L("Online")));
+        _daemon.PeerConnected += () => Dispatcher.UIThread.Post(() => SetStatus(L("Connected")));
+        _daemon.Exited += code => Dispatcher.UIThread.Post(() => OnDaemonExited(code));
+
+        RoomLoginBox.TextChanged += (_, _) => ForgetRoomGrantIfEdited();
+        RoomPasswordBox.TextChanged += (_, _) => ForgetRoomGrantIfEdited();
+        Closing += Window_Closing;
+
+        ApplySettingsToUi();
+        SetRunning(false);
+    }
+
+    // ----- Settings, localization, theme -------------------------------------------------------------
+
+    private string L(string key) => Localization.Get(key, _settings.Language);
+
+    private void ApplySettingsToUi()
+    {
+        OwnNicknameText.Text = _settings.Nickname;
+        OwnAvatarInitial.Text = _settings.Nickname.Length > 0 ? _settings.Nickname[..1].ToUpperInvariant() : "?";
+        OwnAvatarImage.Source = DecodeAvatar(_settings.AvatarPngBase64);
+        OwnVirtualAddressText.Text = VirtualAddressPlan.ForPeer(_settings.PeerId).ToString();
+
+        NetworkSubtitleText.Text = L("NetworkSubtitle");
+        CheckUpdatesButton.Content = L("CheckUpdates");
+        SettingsButton.Content = L("Settings");
+        ConnectionLabelText.Text = L("Connection");
+        CreatedRoomTitleText.Text = L("CreatedRoomTitle");
+        CreatedLoginLabelText.Text = L("RoomLogin");
+        CreatedPasswordLabelText.Text = L("RoomPassword");
+        CopyRoomLoginButton.Content = L("Copy");
+        CopyRoomPasswordButton.Content = L("Copy");
+        ChangeRoomButton.Content = L("ChangeRoom");
+        RoomLoginLabelText.Text = L("RoomLogin");
+        RoomPasswordLabelText.Text = L("RoomPasswordMinimum");
+        JoinRoomButton.Content = L("JoinButton");
+        CreateRoomButton.Content = L("CreateRoom");
+        CreateInviteButton.Content = L("CreateInvite");
+        CopyInviteButton.Content = L("Copy");
+        VirtualAdapterTitleText.Text = L("VirtualAdapter");
+        TunCheckBox.Content = L("EnableTun");
+        OwnVirtualAddressLabelText.Text = L("OwnVirtualAddress");
+        AutoAddressHintText.Text = L("AutoAddressesHint");
+        TunHintText.Text = L("TunLinuxHint");
+        GamePortsLabelText.Text = L("GamePorts");
+        RoomChatTitleText.Text = L("RoomChat");
+        RoomChatSubtitleText.Text = L("PrivateParty");
+        ChatBadgeText.Text = L("ChatReady");
+        ChatInputBox.PlaceholderText = L("ChatPlaceholder");
+        ActivityExpander.Header = L("ConnectionActivity");
+        FooterText.Text = L("VerifyFingerprints");
+        UpdateRoomCardMode();
+        UpdateParticipantCount();
+        UpdatePowerButton();
+    }
+
+    private async void SettingsButton_Click(object? sender, RoutedEventArgs e)
+    {
+        if (_daemon.IsRunning)
+            return;
+        string previousServer = _settings.SignalingAddress;
+        var window = new SettingsWindow(_settings, _roomGrant?.NetworkId);
+        bool saved = await window.ShowDialog<bool>(this);
+        if (!saved)
+        {
+            ThemeManager.Apply(_settings.Theme); // Undo the live preview.
+            return;
+        }
+
+        window.ApplyTo(_settings);
+        try { _settings.Save(); }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or InvalidOperationException)
+        {
+            await MessageDialog.ShowAsync(this, "Astro LAN", exception.Message);
+        }
+        ThemeManager.Apply(_settings.Theme);
+        if (!string.Equals(previousServer, _settings.SignalingAddress, StringComparison.OrdinalIgnoreCase))
+        {
+            _roomGrant = null;
+            AppendLog("Signaling server changed. Join or create the room again.");
+        }
+        ApplySettingsToUi();
+    }
+
+    // ----- Room via signaling server -----------------------------------------------------------------
+
+    private void ForgetRoomGrantIfEdited()
+    {
+        if (_daemon.IsRunning || _roomRequestInProgress || CreatedRoomPanel.IsVisible)
+            return;
+        _roomGrant = null;
+        UpdatePowerButton();
+    }
+
+    private async void JoinRoomButton_Click(object? sender, RoutedEventArgs e) => await RequestRoomAsync(create: false);
+    private async void CreateRoomButton_Click(object? sender, RoutedEventArgs e) => await RequestRoomAsync(create: true);
+
+    private async Task RequestRoomAsync(bool create)
+    {
+        if (_roomRequestInProgress || _daemon.IsRunning)
+            return;
+        _roomRequestInProgress = true;
+        JoinRoomButton.IsEnabled = CreateRoomButton.IsEnabled = false;
+        try
+        {
+            string login = (RoomLoginBox.Text ?? string.Empty).Trim();
+            string password = RoomPasswordBox.Text ?? string.Empty;
+            if (password.Length < 4)
+                throw new InvalidOperationException("Room password must contain at least 4 characters.");
+
+            using HttpResponseMessage response = await Http.PostAsJsonAsync(
+                BuildRoomApiUri(create ? "/rooms/create" : "/rooms/join"), new RoomCredentialRequest(login, password));
+            if (!response.IsSuccessStatusCode)
+            {
+                RoomApiError? error = await response.Content.ReadFromJsonAsync<RoomApiError>();
+                throw new InvalidOperationException(error?.Error ?? $"Room request failed with HTTP {(int)response.StatusCode}.");
+            }
+            RoomGrant grant = await response.Content.ReadFromJsonAsync<RoomGrant>()
+                ?? throw new InvalidOperationException("Signaling server returned an empty room response.");
+            if (string.IsNullOrWhiteSpace(grant.NetworkId) || string.IsNullOrWhiteSpace(grant.JoinToken))
+                throw new InvalidOperationException("Signaling server returned incomplete room credentials.");
+
+            _roomGrant = grant;
+            RoomPasswordBox.Text = string.Empty;
+            CreatedRoomPanel.IsVisible = create;
+            RoomEntryPanel.IsVisible = !create;
+            CreatedRoomLoginBox.Text = create ? login : string.Empty;
+            CreatedRoomPasswordBox.Text = create ? password : string.Empty;
+            AppendLog(create ? "Room created. Share its login and password with invited peers." : "Joined room successfully.");
+            AppendLog($"Assigned Network ID: {grant.NetworkId}");
+            _directLaunch = null;
+            await StartNetworkAsync();
+        }
+        catch (Exception exception) when (exception is HttpRequestException or OperationCanceledException or IOException
+                                              or InvalidOperationException or ArgumentException or System.Text.Json.JsonException)
+        {
+            string detail = exception is OperationCanceledException
+                ? "The room request timed out while the signaling server was waking up. Wait a little, then try again."
+                : exception.Message;
+            AppendLog($"Room request failed: {detail}", isError: true);
+            await MessageDialog.ShowAsync(this, "Astro LAN", detail);
+        }
+        finally
+        {
+            _roomRequestInProgress = false;
+            JoinRoomButton.IsEnabled = CreateRoomButton.IsEnabled = !_daemon.IsRunning;
+            UpdatePowerButton();
+        }
+    }
+
+    private async void ChangeRoomButton_Click(object? sender, RoutedEventArgs e)
+    {
+        ChangeRoomButton.IsEnabled = false;
+        try
+        {
+            await _daemon.StopAsync();
+            if (_roomGrant is { OwnerToken.Length: > 0 } grant)
+            {
+                using HttpResponseMessage response = await Http.PostAsJsonAsync(
+                    BuildRoomApiUri("/rooms/delete"), new RoomDeleteRequest(grant.NetworkId, grant.OwnerToken));
+                if (response.IsSuccessStatusCode)
+                    AppendLog("Room deleted from the signaling server.");
+                else
+                    AppendLog($"Signaling server could not delete the room (HTTP {(int)response.StatusCode}).", isError: true);
+            }
+            _roomGrant = null;
+            RoomLoginBox.Text = RoomPasswordBox.Text = CreatedRoomLoginBox.Text = CreatedRoomPasswordBox.Text = string.Empty;
+            CreatedRoomPanel.IsVisible = false;
+            RoomEntryPanel.IsVisible = true;
+            _chatMessages.Clear();
+        }
+        catch (Exception exception) when (exception is HttpRequestException or OperationCanceledException or IOException or InvalidOperationException)
+        {
+            AppendLog($"Could not change room: {exception.Message}", isError: true);
+        }
+        finally
+        {
+            ChangeRoomButton.IsEnabled = true;
+            UpdatePowerButton();
+        }
+    }
+
+    private Uri BuildRoomApiUri(string path)
+    {
+        string value = _settings.SignalingAddress.Trim();
+        if (!Uri.TryCreate(value, UriKind.Absolute, out Uri? signalingUri) || signalingUri.Scheme is not ("ws" or "wss"))
+            throw new ArgumentException("Signaling address must use ws://localhost or wss:// for a remote server.");
+        return new UriBuilder(signalingUri)
+        {
+            Scheme = signalingUri.Scheme == "wss" ? "https" : "http",
+            Path = path,
+            Query = string.Empty,
+            Fragment = string.Empty
+        }.Uri;
+    }
+
+    private async void CopyRoomLoginButton_Click(object? sender, RoutedEventArgs e) => await CopyAsync(CreatedRoomLoginBox.Text, "Room login copied.");
+    private async void CopyRoomPasswordButton_Click(object? sender, RoutedEventArgs e) => await CopyAsync(CreatedRoomPasswordBox.Text, "Room password copied.");
+    private async void CopyInviteButton_Click(object? sender, RoutedEventArgs e) => await CopyAsync(OwnInviteBox.Text, L("InviteCodeCopied"));
+
+    private async Task CopyAsync(string? text, string message)
+    {
+        if (string.IsNullOrEmpty(text) || Clipboard is null)
+            return;
+        await Clipboard.SetTextAsync(text);
+        AppendLog(message);
+    }
+
+    // ----- Invite codes (no server) ------------------------------------------------------------------
+
+    private void UpdateRoomCardMode()
+    {
+        bool direct = _settings.UseInviteCodes;
+        DirectPanel.IsVisible = direct;
+        if (direct)
+        {
+            RoomEntryPanel.IsVisible = false;
+            CreatedRoomPanel.IsVisible = false;
+        }
+        else
+        {
+            bool created = _roomGrant is not null && !string.IsNullOrEmpty(CreatedRoomLoginBox.Text);
+            CreatedRoomPanel.IsVisible = created;
+            RoomEntryPanel.IsVisible = !created;
+        }
+        JoinRoomTitleText.Text = L(direct ? "DirectTitle" : "JoinRoom");
+        RoomHintText.Text = L(direct ? "DirectHint" : "RoomHint");
+        UpdateDirectControls();
+    }
+
+    private void UpdateDirectControls()
+    {
+        bool running = _daemon.IsRunning;
+        bool directRunning = running && _directLaunch is not null;
+        bool hosting = _directLaunch is { NetworkId: not null };
+        CreateInviteButton.IsEnabled = !running;
+        CreateInviteButton.IsVisible = !directRunning;
+        UseFriendCodeButton.IsEnabled = !running || directRunning;
+        UseFriendCodeButton.Content = L(directRunning ? "AddFriendCode" : "ConnectWithCode");
+        FriendCodeLabelText.Text = L(directRunning && hosting ? "FriendReplyCode" : "FriendCode");
+        OwnInviteLabelText.Text = L(hosting ? "OwnInviteHost" : "OwnInviteGuest");
+        if (!directRunning)
+        {
+            OwnInvitePanel.IsVisible = false;
+            OwnInviteBox.Text = string.Empty;
+        }
+    }
+
+    private async void CreateInviteButton_Click(object? sender, RoutedEventArgs e)
+    {
+        if (_daemon.IsRunning)
+            return;
+        _directLaunch = new DirectLaunch("d" + Convert.ToHexString(RandomNumberGenerator.GetBytes(12)).ToLowerInvariant(), null);
+        await StartNetworkAsync();
+    }
+
+    private async void UseFriendCodeButton_Click(object? sender, RoutedEventArgs e)
+    {
+        string code = string.Concat((FriendCodeBox.Text ?? string.Empty).Where(static c => !char.IsWhiteSpace(c)));
+        if (!code.StartsWith("ASTRO-", StringComparison.Ordinal) || code.Length is < 40 or > 4000)
+        {
+            await MessageDialog.ShowAsync(this, "Astro LAN", L("InvalidInviteCode"));
+            return;
+        }
+        if (_daemon.IsRunning)
+        {
+            if (_directLaunch is null)
+                return;
+            await _daemon.SendLineAsync($"PEER|{code}");
+            FriendCodeBox.Text = string.Empty;
+            return;
+        }
+        _directLaunch = new DirectLaunch(null, code);
+        FriendCodeBox.Text = string.Empty;
+        await StartNetworkAsync();
+    }
+
+    private void ShowOwnInvite(string code)
+    {
+        OwnInviteBox.Text = code;
+        OwnInvitePanel.IsVisible = true;
+        UpdateDirectControls();
+        AppendLog(_directLaunch is { NetworkId: not null }
+            ? "Invite code is ready. Copy it and send it to your friend."
+            : "Reply code is ready. Copy it and send it back to your friend.");
+    }
+
+    // ----- Starting and stopping the network --------------------------------------------------------
+
+    private async Task StartNetworkAsync()
+    {
+        if (_daemon.IsRunning)
+            return;
+        try
+        {
+            var arguments = new List<string>();
+            var environment = new Dictionary<string, string?>();
+            DirectLaunch? direct = _directLaunch;
+            if (direct is not null)
+            {
+                if (direct.Invite is not null)
+                    arguments.AddRange(["--invite", direct.Invite]);
+                else
+                    arguments.AddRange(["--direct", "--network", direct.NetworkId!]);
+                environment["ASTROLAN_SIGNALING_TOKEN"] = null;
+            }
+            else
+            {
+                if (_roomGrant is null)
+                    throw new InvalidOperationException("Create or join a room before starting the network.");
+                if (!AppSettings.IsValidSignalingAddress(_settings.SignalingAddress))
+                    throw new InvalidOperationException(L("InvalidSignal"));
+                arguments.AddRange(["--signal", _settings.SignalingAddress.Trim(), "--network", _roomGrant.NetworkId]);
+                if (_settings.TrustNewRoomMembers)
+                    arguments.Add("--trust-room-members");
+                environment["ASTROLAN_SIGNALING_TOKEN"] = _roomGrant.JoinToken;
+            }
+            arguments.AddRange(["--peer-id", _settings.PeerId.ToString(CultureInfo.InvariantCulture), "--nickname", _settings.Nickname]);
+            arguments.AddRange(["--stun", "stun.l.google.com:19302", "--stun", "stun.cloudflare.com:3478"]);
+            if (AppSettings.WriteAvatarFile(_settings.AvatarPngBase64) is { } avatarFile)
+                arguments.AddRange(["--avatar-file", avatarFile]);
+            if (TunCheckBox.IsChecked == true)
+            {
+                arguments.AddRange(["--tun-ip", "auto"]);
+                foreach (string port in (DiscoveryPortsBox.Text ?? string.Empty).Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+                {
+                    if (!ushort.TryParse(port, NumberStyles.None, CultureInfo.InvariantCulture, out ushort value) || value == 0)
+                        throw new InvalidOperationException($"Invalid game discovery UDP port: {port}");
+                    arguments.AddRange(["--discovery-port", port]);
+                }
+            }
+
+            _participants.Clear();
+            AddOrReplaceParticipant(_settings.PeerId, _settings.Nickname, DecodeAvatar(_settings.AvatarPngBase64));
+            _daemon.Start(arguments, environment);
+            SetRunning(true);
+            AppendLog("Network started.");
+        }
+        catch (Exception exception) when (exception is InvalidOperationException or IOException or ArgumentException
+                                              or System.ComponentModel.Win32Exception or FormatException)
+        {
+            SetRunning(false);
+            AppendLog($"Start failed: {exception.Message}", isError: true);
+            await MessageDialog.ShowAsync(this, "Astro LAN", exception.Message);
+        }
+    }
+
+    private void OnDaemonExited(int code)
+    {
+        AppendLog($"Network stopped (exit code {code}).", isError: code != 0);
+        _participants.Clear();
+        UpdateParticipantCount();
+        SetRunning(false);
+    }
+
+    private void SetRunning(bool running)
+    {
+        SetRingCompact(running);
+        CreateRoomButton.IsEnabled = JoinRoomButton.IsEnabled = !running;
+        SettingsButton.IsEnabled = !running;
+        TunCheckBox.IsEnabled = DiscoveryPortsBox.IsEnabled = !running;
+        RoomLoginBox.IsReadOnly = running;
+        RoomPasswordBox.IsEnabled = !running;
+        ChatInputBox.IsEnabled = ChatSendButton.IsEnabled = running;
+        SetStatus(running ? L("Starting") : _roomGrant is not null ? L("RoomReady") : L("Offline"));
+        UpdateDirectControls();
+        UpdatePowerButton();
+    }
+
+    private void SetStatus(string text)
+    {
+        StatusText.Text = text;
+        ConnectionStateText.Text = text == L("Offline") ? L("NotConnected") : text;
+        StatusDot.Fill = this.FindResource(_daemon.IsRunning ? "StatusDotOnline" : "StatusDotIdle") as IBrush;
+    }
+
+    // ----- Power button (moves to the corner while the network runs) -------------------------------
+
+    private async void PowerButton_PointerReleased(object? sender, PointerReleasedEventArgs e)
+    {
+        if (_ringCompact)
+        {
+            await _daemon.StopAsync();
+            return;
+        }
+        if (_settings.UseInviteCodes)
+        {
+            CreateInviteButton_Click(sender, new RoutedEventArgs());
+            return;
+        }
+        if (_roomGrant is not null)
+        {
+            _directLaunch = null;
+            await StartNetworkAsync();
+            return;
+        }
+        RoomLoginBox.Focus();
+    }
+
+    private void SetRingCompact(bool compact)
+    {
+        _ringCompact = compact;
+        const double compactScale = 0.34;
+        double compactSize = PowerButton.Width * compactScale;
+        double offsetX = compact ? -(ConnectionCard.Bounds.Width / 2 - compactSize / 2) : 0;
+        double offsetY = compact ? -(ConnectionCard.Bounds.Height / 2 - compactSize / 2) : 0;
+        PowerButton.RenderTransform = TransformOperations.Parse(compact
+            ? FormattableString.Invariant($"translate({offsetX}px, {offsetY}px) scale({compactScale})")
+            : "none");
+        PowerFullContent.Opacity = compact ? 0 : 1;
+        PowerCompactGlyph.Opacity = compact ? 1 : 0;
+        RingArc.Classes.Set("spinning", compact);
+        ToolTip.SetTip(PowerButton, compact ? L("Stop") : null);
+    }
+
+    private void UpdatePowerButton()
+    {
+        bool active = _ringCompact || _roomGrant is not null || _settings.UseInviteCodes;
+        PowerFill.Fill = this.FindResource(active ? "Accent" : "PowerDisabledFill") as IBrush;
+        PowerFullContent.Opacity = _ringCompact ? 0 : active ? 1 : 0.7;
+        PowerButtonText.Text = L(_settings.UseInviteCodes ? "CreateInvite" : "StartNetwork");
+    }
+
+    private void TunCheckBox_Changed(object? sender, RoutedEventArgs e) =>
+        DiscoveryPortsBox.IsEnabled = TunCheckBox.IsChecked == true && !_daemon.IsRunning;
+
+    // ----- Chat and participants ---------------------------------------------------------------------
+
+    private async void ChatSendButton_Click(object? sender, RoutedEventArgs e) => await SendChatMessageAsync();
+
+    private async void ChatInputBox_KeyDown(object? sender, KeyEventArgs e)
+    {
+        if (e.Key == Key.Enter && !e.KeyModifiers.HasFlag(KeyModifiers.Shift))
+        {
+            e.Handled = true;
+            await SendChatMessageAsync();
+        }
+    }
+
+    private async Task SendChatMessageAsync()
+    {
+        string text = (ChatInputBox.Text ?? string.Empty).Trim();
+        if (text.Length is 0 or > 2000 || !_daemon.IsRunning)
+            return;
+        byte[] payload = Encoding.UTF8.GetBytes($"{_settings.Nickname}\n{text}");
+        try
+        {
+            if (payload.Length > 4096)
+            {
+                await MessageDialog.ShowAsync(this, "Astro LAN", L("ChatMessageTooLong"));
+                return;
+            }
+            await _daemon.SendLineAsync($"CHAT|{Convert.ToBase64String(payload)}");
+            AddChatMessage(_settings.Nickname, text, isOwn: true);
+            ChatInputBox.Text = string.Empty;
+        }
+        catch (Exception exception) when (exception is IOException or InvalidOperationException or ObjectDisposedException)
+        {
+            AppendLog($"Could not send the chat message: {exception.Message}", isError: true);
+        }
+        finally
+        {
+            CryptographicOperations.ZeroMemory(payload);
+        }
+    }
+
+    private void AddChatMessage(string sender, string text, bool isOwn)
+    {
+        _chatMessages.Add(new ChatEntry(sender, text, isOwn));
+        while (_chatMessages.Count > 300)
+            _chatMessages.RemoveAt(0);
+        Dispatcher.UIThread.Post(() => ChatScroll.ScrollToEnd(), DispatcherPriority.Background);
+    }
+
+    private void AddOrReplaceParticipant(ulong peerId, string nickname, Bitmap? avatar)
+    {
+        RemoveParticipant(peerId);
+        _participants.Add(new PeerEntry(peerId, nickname, avatar));
+        UpdateParticipantCount();
+    }
+
+    private void RemoveParticipant(ulong peerId)
+    {
+        PeerEntry? existing = _participants.FirstOrDefault(item => item.PeerId == peerId);
+        if (existing is not null)
+            _participants.Remove(existing);
+        UpdateParticipantCount();
+    }
+
+    private void UpdateParticipantCount() =>
+        ParticipantCountText.Text = string.Format(CultureInfo.CurrentCulture, L("RoomMembers"), _participants.Count);
+
+    private static Bitmap? DecodeAvatar(string? base64)
+    {
+        if (string.IsNullOrWhiteSpace(base64))
+            return null;
+        try
+        {
+            using var stream = new MemoryStream(Convert.FromBase64String(base64));
+            return new Bitmap(stream);
+        }
+        catch (Exception exception) when (exception is FormatException or ArgumentException or InvalidOperationException or NotSupportedException)
+        {
+            return null;
+        }
+    }
+
+    // ----- Activity log ------------------------------------------------------------------------------
+
+    private void AppendLog(string? line, bool isError = false)
+    {
+        if (string.IsNullOrEmpty(line))
+            return;
+        _log.Append(DateTime.Now.ToString("HH:mm:ss", CultureInfo.InvariantCulture))
+            .Append(isError ? "  ! " : "  ").AppendLine(line);
+        if (_log.Length > 60_000)
+            _log.Remove(0, _log.Length - 50_000);
+        LogBox.Text = _log.ToString();
+        LogBox.CaretIndex = LogBox.Text.Length;
+    }
+
+    // ----- Updates (Linux: open the download page; apt installs the .deb) ---------------------------
+
+    private async void CheckUpdatesButton_Click(object? sender, RoutedEventArgs e)
+    {
+        CheckUpdatesButton.IsEnabled = false;
+        CheckUpdatesButton.Content = L("CheckingUpdates");
+        try
+        {
+            using var request = new HttpRequestMessage(HttpMethod.Get, ReleasesApi);
+            request.Headers.UserAgent.ParseAdd("AstroLan-Linux/1.0");
+            using HttpResponseMessage response = await Http.SendAsync(request);
+            if (response.StatusCode == HttpStatusCode.NotFound)
+            {
+                await MessageDialog.ShowAsync(this, L("UpdateTitle"), L("UpdateNoReleases"));
+                return;
+            }
+            response.EnsureSuccessStatusCode();
+            GithubRelease? release = await response.Content.ReadFromJsonAsync<GithubRelease>();
+            Version current = typeof(MainWindow).Assembly.GetName().Version ?? new Version(0, 0, 0);
+            string currentText = $"{current.Major}.{current.Minor}.{current.Build}";
+            if (release is null || !Version.TryParse(release.TagName.TrimStart('v', 'V').Split('-', 2)[0], out Version? latest) ||
+                latest <= new Version(current.Major, current.Minor, Math.Max(0, current.Build)))
+            {
+                await MessageDialog.ShowAsync(this, L("UpdateTitle"), string.Format(CultureInfo.CurrentCulture, L("UpdateUpToDate"), currentText));
+                return;
+            }
+            if (await MessageDialog.AskAsync(this, L("UpdateTitle"),
+                    string.Format(CultureInfo.CurrentCulture, L("UpdateAvailableLinux"), latest, currentText), L("Yes"), L("No")))
+                Process.Start(new ProcessStartInfo("xdg-open", ReleasesPage) { UseShellExecute = false });
+        }
+        catch (Exception exception) when (exception is HttpRequestException or OperationCanceledException or System.Text.Json.JsonException
+                                              or System.ComponentModel.Win32Exception)
+        {
+            await MessageDialog.ShowAsync(this, L("UpdateTitle"), string.Format(CultureInfo.CurrentCulture, L("UpdateFailed"), exception.Message));
+        }
+        finally
+        {
+            CheckUpdatesButton.Content = L("CheckUpdates");
+            CheckUpdatesButton.IsEnabled = true;
+        }
+    }
+
+    private async void Window_Closing(object? sender, WindowClosingEventArgs e)
+    {
+        if (_allowClose || !_daemon.IsRunning)
+            return;
+        e.Cancel = true;
+        await _daemon.StopAsync();
+        _allowClose = true;
+        Close();
+    }
+}
