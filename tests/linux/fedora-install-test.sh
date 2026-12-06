@@ -19,10 +19,8 @@ test -L "$HOME/.local/bin/astrolan"
 desktop-file-validate "$data/applications/astrolan.desktop"
 getcap "$data/astrolan/daemon/AstroLan.Daemon" | tee /dev/stderr | grep -q cap_net_admin
 
-set +e
-timeout 20 xvfb-run -a "$HOME/.local/bin/astrolan" > "$work/app.log" 2>&1
-code=$?
-set -e
+code=0
+timeout 20 xvfb-run -a "$HOME/.local/bin/astrolan" > "$work/app.log" 2>&1 || code=$?
 cat "$work/app.log"
 if [ "$code" != 124 ]; then
     body="$(tail -n 30 "$work/app.log" | cut -c1-220 | sed 's/%/%25/g' | tr -d '\r' | sed -z 's/\n/%0A/g')"
