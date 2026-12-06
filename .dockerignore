@@ -1,0 +1,10 @@
+.git
+.vs
+.idea
+.vscode
+**/bin
+**/obj
+.wintun-download
+x64
+publish
+installer

@@ -1,0 +1,15 @@
+<Solution>
+  <Configurations>
+    <Platform Name="Win32" />
+    <Platform Name="x64" />
+  </Configurations>
+  <Project Path="Arsto LAN/Arsto LAN.vcxproj" />
+  <Project Path="src/AstroLan.Core/AstroLan.Core.csproj" />
+  <Project Path="src/AstroLan.Transport/AstroLan.Transport.csproj" />
+  <Project Path="src/AstroLan.Signaling/AstroLan.Signaling.csproj" />
+  <Project Path="server/AstroLan.SignalingServer/AstroLan.SignalingServer.csproj" />
+  <Project Path="src/AstroLan.Daemon/AstroLan.Daemon.csproj" />
+  <Project Path="src/AstroLan.Tun/AstroLan.Tun.csproj" />
+  <Project Path="src/AstroLan.UI/AstroLan.UI.csproj" />
+  <Project Path="src/AstroLan.Updater/AstroLan.Updater.csproj" />
+</Solution>
