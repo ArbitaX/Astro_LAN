@@ -73,18 +73,18 @@ Console.CancelKeyPress += (_, eventArgs) =>
 
 var sockets = new List<Socket>();
 var hubs = new List<UdpPeerHub>();
-WindowsVirtualNetworkHost? virtualNetwork = null;
+VirtualNetworkHost? virtualNetwork = null;
 Task? virtualNetworkTask = null;
 PeerConnectionCoordinator? peerCoordinator = null;
 try
 {
     if (options.LocalVirtualAddress is not null)
     {
-        virtualNetwork = await WindowsVirtualNetworkHost.StartAsync(
+        virtualNetwork = await VirtualNetworkHost.StartAsync(
             $"AstroLan-{options.PeerId}", options.LocalVirtualAddress, options.VirtualPrefixLength,
             options.DiscoveryUdpPorts, shutdown.Token);
         virtualNetworkTask = virtualNetwork.RunAsync(shutdown.Token);
-        Console.WriteLine($"Wintun is active at {options.LocalVirtualAddress}/{options.VirtualPrefixLength}.");
+        Console.WriteLine($"Virtual network is active at {options.LocalVirtualAddress}/{options.VirtualPrefixLength}.");
     }
 
     Socket ipv4Socket = CreateBoundSocket(AddressFamily.InterNetwork);
@@ -526,7 +526,7 @@ static void PrintUsage()
     Console.WriteLine("   or: AstroLan.Daemon --invite <ASTRO-code> --peer-id <number> [...]     (serverless guest: joins from a friend's code)");
     Console.WriteLine("In serverless mode, write PEER|<code> to stdin to add a friend's reply code.");
     Console.WriteLine("Set ASTROLAN_SIGNALING_TOKEN in the environment for signaling mode. STUN accepts DNS names or numeric IP endpoints.");
-    Console.WriteLine("--tun-ip activates Wintun and requires Administrator rights. Configure a --peer-ip mapping for each remote peer.");
+    Console.WriteLine("--tun-ip <ipv4/prefix|auto> activates the virtual network: Wintun on Windows (Administrator), /dev/net/tun on Linux (CAP_NET_ADMIN).");
 }
 
 sealed record PeerFingerprintPin(ulong PeerId, string Fingerprint);

@@ -1,0 +1,87 @@
+#!/usr/bin/env bash
+# End-to-end test on Linux (run as root): two daemons in separate network namespaces, joined by a veth
+# "cable", connect with invite codes only (no server), bring up TUN interfaces and ping each other.
+set -euo pipefail
+
+DAEMON="$1"
+work="$(mktemp -d)"
+pids=()
+
+cleanup() {
+    for pid in "${pids[@]}"; do kill "$pid" 2>/dev/null || true; done
+    ip netns del alA 2>/dev/null || true
+    ip netns del alB 2>/dev/null || true
+}
+trap cleanup EXIT
+
+show_logs() {
+    echo "----- host log -----";  cat "$work/host.log"  || true
+    echo "----- guest log -----"; cat "$work/guest.log" || true
+}
+
+wait_for() {
+    local file="$1" pattern="$2"
+    for _ in $(seq 1 60); do
+        if grep -q -- "$pattern" "$file" 2>/dev/null; then return 0; fi
+        sleep 1
+    done
+    echo "FAIL: timed out waiting for '$pattern' in $(basename "$file")"
+    show_logs
+    exit 1
+}
+
+# Two "computers" on one virtual LAN cable.
+ip netns add alA
+ip netns add alB
+ip link add vethA type veth peer name vethB
+ip link set vethA netns alA
+ip link set vethB netns alB
+ip -n alA addr add 192.168.77.1/24 dev vethA
+ip -n alB addr add 192.168.77.2/24 dev vethB
+for ns in alA alB; do ip -n "$ns" link set lo up; done
+ip -n alA link set vethA up
+ip -n alB link set vethB up
+
+# Host: creates the invite. stdin is a FIFO held open so we can send PEER| and CHAT| commands later.
+mkfifo "$work/host.in" "$work/guest.in"
+ip netns exec alA env HOME="$work/a" "$DAEMON" --direct --network linuxtest --peer-id 1001 --nickname Host \
+    --tun-ip auto < "$work/host.in" > "$work/host.log" 2>&1 &
+pids+=($!)
+exec 3> "$work/host.in"
+wait_for "$work/host.log" '^Invite code: '
+host_code="$(grep -m1 '^Invite code: ' "$work/host.log" | cut -d' ' -f3)"
+
+# Guest: joins from the host's code and prints its own reply code.
+ip netns exec alB env HOME="$work/b" "$DAEMON" --invite "$host_code" --peer-id 2002 --nickname Guest \
+    --tun-ip auto < "$work/guest.in" > "$work/guest.log" 2>&1 &
+pids+=($!)
+exec 4> "$work/guest.in"
+wait_for "$work/guest.log" '^Invite code: '
+guest_code="$(grep -m1 '^Invite code: ' "$work/guest.log" | cut -d' ' -f3)"
+
+echo "PEER|$guest_code" >&3
+
+wait_for "$work/host.log"  'Virtual network is active'
+wait_for "$work/guest.log" 'Virtual network is active'
+wait_for "$work/host.log"  'Secure UDP peer session established'
+wait_for "$work/guest.log" 'Secure UDP peer session established'
+wait_for "$work/host.log"  'is reachable at virtual address'
+wait_for "$work/guest.log" 'is reachable at virtual address'
+
+guest_ip="$(grep -m1 'is reachable at virtual address' "$work/host.log" | sed -E 's/.*virtual address ([0-9.]+)\..*/\1/')"
+host_ip="$(grep -m1 'is reachable at virtual address' "$work/guest.log" | sed -E 's/.*virtual address ([0-9.]+)\..*/\1/')"
+echo "Host sees guest at $guest_ip; guest sees host at $host_ip"
+ip -n alA addr show
+if ! ip netns exec alA ping -c 3 -W 2 "$guest_ip"; then echo "FAIL: host cannot ping guest"; show_logs; exit 1; fi
+if ! ip netns exec alB ping -c 3 -W 2 "$host_ip";  then echo "FAIL: guest cannot ping host"; show_logs; exit 1; fi
+
+# Encrypted chat over the direct session.
+echo "CHAT|$(printf 'Host\nhello from linux' | base64 -w0)" >&3
+wait_for "$work/guest.log" '^Chat message: 1001|'
+
+# The private identity key must be readable by its owner only.
+mode="$(stat -c %a "$work/a/.local/share/AstroLan/peer-identity.json")"
+if [ "$mode" != "600" ]; then echo "FAIL: identity file mode is $mode, expected 600"; exit 1; fi
+
+show_logs
+echo "PASS: invite codes, TUN, ping both ways, chat, identity file permissions"

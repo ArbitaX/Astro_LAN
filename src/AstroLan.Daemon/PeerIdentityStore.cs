@@ -61,21 +61,22 @@ public static class PeerIdentityStore
 
     public static PeerIdentity LoadOrCreate(string? path = null)
     {
-        if (!OperatingSystem.IsWindows())
-            throw new PlatformNotSupportedException("The current identity store uses Windows DPAPI.");
-
         string identityPath = Path.GetFullPath(path ?? DefaultPath);
         if (File.Exists(identityPath))
             return Load(identityPath);
 
-        Directory.CreateDirectory(Path.GetDirectoryName(identityPath)!);
+        string directory = Path.GetDirectoryName(identityPath)!;
+        if (OperatingSystem.IsWindows())
+            Directory.CreateDirectory(directory);
+        else
+            Directory.CreateDirectory(directory, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
         using ECDsa signingKey = ECDsa.Create(ECCurve.NamedCurves.nistP256);
         byte[] privateKey = signingKey.ExportPkcs8PrivateKey();
         byte[] publicKey = signingKey.ExportSubjectPublicKeyInfo();
         byte[] protectedPrivateKey;
         try
         {
-            protectedPrivateKey = WindowsDataProtection.Protect(privateKey);
+            protectedPrivateKey = PlatformKeyProtection.Protect(privateKey);
         }
         finally
         {
@@ -88,7 +89,7 @@ public static class PeerIdentityStore
         string temporaryPath = identityPath + "." + Guid.NewGuid().ToString("N") + ".tmp";
         try
         {
-            File.WriteAllBytes(temporaryPath, document);
+            WriteOwnerOnly(temporaryPath, document);
             try
             {
                 File.Move(temporaryPath, identityPath, overwrite: false);
@@ -130,7 +131,7 @@ public static class PeerIdentityStore
 
             publicKey = Convert.FromBase64String(document.PublicKey);
             protectedPrivateKey = Convert.FromBase64String(document.ProtectedPrivateKey);
-            privateKey = WindowsDataProtection.Unprotect(protectedPrivateKey);
+            privateKey = PlatformKeyProtection.Unprotect(protectedPrivateKey);
             signingKey.ImportPkcs8PrivateKey(privateKey, out int bytesRead);
             if (bytesRead != privateKey.Length || signingKey.KeySize != 256)
                 throw new CryptographicException("Stored peer identity is not a complete ECDSA P-256 private key.");
@@ -169,6 +170,36 @@ public static class PeerIdentityStore
     }
 
     private sealed record IdentityDocument(int Version, string PublicKey, string ProtectedPrivateKey);
+
+    private static void WriteOwnerOnly(string path, byte[] content)
+    {
+        if (OperatingSystem.IsWindows())
+        {
+            File.WriteAllBytes(path, content);
+            return;
+        }
+        // Linux/macOS: create the file as 0600 from the start, like ~/.ssh keys.
+        using var stream = new FileStream(path, new FileStreamOptions
+        {
+            Mode = FileMode.CreateNew,
+            Access = FileAccess.Write,
+            UnixCreateMode = UnixFileMode.UserRead | UnixFileMode.UserWrite
+        });
+        stream.Write(content);
+    }
+
+    /// <summary>
+    /// Windows encrypts the private key with DPAPI for the current user. Other systems have no equivalent
+    /// built into .NET, so the key is stored as-is in a file only its owner can read (mode 0600).
+    /// </summary>
+    private static class PlatformKeyProtection
+    {
+        public static byte[] Protect(ReadOnlySpan<byte> privateKey) =>
+            OperatingSystem.IsWindows() ? WindowsDataProtection.Protect(privateKey) : privateKey.ToArray();
+
+        public static byte[] Unprotect(ReadOnlySpan<byte> stored) =>
+            OperatingSystem.IsWindows() ? WindowsDataProtection.Unprotect(stored) : stored.ToArray();
+    }
 
     private static class WindowsDataProtection
     {

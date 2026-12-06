@@ -23,7 +23,7 @@ public sealed class PeerConnectionCoordinator : IAsyncDisposable
     private readonly PeerTrustStore _trustStore;
     private readonly IReadOnlyDictionary<AddressFamily, UdpPeerHub> _hubs;
     private readonly Action<string> _log;
-    private readonly WindowsVirtualNetworkHost? _virtualNetwork;
+    private readonly VirtualNetworkHost? _virtualNetwork;
     private readonly IReadOnlyDictionary<ulong, IPAddress> _virtualPeerAddresses;
     private readonly CancellationToken _lifetimeToken;
     private readonly Action<ulong, ReadOnlyMemory<byte>>? _onApplicationMessage;
@@ -38,7 +38,7 @@ public sealed class PeerConnectionCoordinator : IAsyncDisposable
         PeerTrustStore trustStore,
         IReadOnlyDictionary<AddressFamily, UdpPeerHub> hubs,
         Action<string> log,
-        WindowsVirtualNetworkHost? virtualNetwork = null,
+        VirtualNetworkHost? virtualNetwork = null,
         IReadOnlyDictionary<ulong, IPAddress>? virtualPeerAddresses = null,
         CancellationToken lifetimeToken = default,
         Action<ulong, ReadOnlyMemory<byte>>? onApplicationMessage = null,

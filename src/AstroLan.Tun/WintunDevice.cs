@@ -10,7 +10,7 @@ namespace AstroLan.Tun;
 /// Windows Layer 3 packet adapter backed by Wintun. This class owns its adapter session and
 /// native DLL reference. The caller is responsible for IP addressing and route configuration.
 /// </summary>
-public sealed class WintunDevice : IAsyncDisposable
+public sealed class WintunDevice : ITunDevice
 {
     private const uint MinimumRingCapacity = 0x20000;
     private const uint MaximumRingCapacity = 0x4000000;

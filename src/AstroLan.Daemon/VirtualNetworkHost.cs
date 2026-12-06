@@ -6,21 +6,22 @@ using AstroLan.Tun;
 namespace AstroLan.Daemon;
 
 /// <summary>
-/// Owns the Windows Wintun adapter, temporary IPv4 interface address, route table and peer mesh.
-/// Callers add authenticated UDP peer sessions after candidate selection and key verification.
+/// Owns the virtual network interface (Wintun on Windows, /dev/net/tun on Linux), its IPv4 address,
+/// the route table and the peer mesh. Callers add authenticated UDP peer sessions after candidate
+/// selection and key verification.
 /// </summary>
-public sealed class WindowsVirtualNetworkHost : IAsyncDisposable
+public sealed class VirtualNetworkHost : IAsyncDisposable
 {
-    private readonly WintunDevice _tunnel;
-    private readonly WindowsTunAddressLease _addressLease;
+    private readonly ITunDevice _tunnel;
+    private readonly IAsyncDisposable? _addressLease;
     private readonly PeerMesh _mesh;
     private readonly VirtualNetworkEngine _engine;
     private readonly uint _localVirtualAddress;
     private int _disposed;
 
-    private WindowsVirtualNetworkHost(
-        WintunDevice tunnel,
-        WindowsTunAddressLease addressLease,
+    private VirtualNetworkHost(
+        ITunDevice tunnel,
+        IAsyncDisposable? addressLease,
         PeerMesh mesh,
         VirtualNetworkEngine engine,
         uint localVirtualAddress)
@@ -36,10 +37,10 @@ public sealed class WindowsVirtualNetworkHost : IAsyncDisposable
     public VirtualNetworkCounters Counters => _engine.Counters;
 
     /// <summary>
-    /// Creates the Windows virtual interface. The process must be elevated. A connected route
-    /// for the virtual prefix is installed by Windows; no default gateway is configured.
+    /// Creates the virtual interface. Windows needs an elevated process; Linux needs CAP_NET_ADMIN.
+    /// A connected route for the virtual prefix is installed by the OS; no default gateway is configured.
     /// </summary>
-    public static async Task<WindowsVirtualNetworkHost> StartAsync(
+    public static async Task<VirtualNetworkHost> StartAsync(
         string adapterName,
         IPAddress localVirtualAddress,
         int prefixLength,
@@ -55,14 +56,26 @@ public sealed class WindowsVirtualNetworkHost : IAsyncDisposable
             throw new ArgumentOutOfRangeException(nameof(prefixLength));
 
         ushort[] discoveryPorts = discoveryUdpPorts.Distinct().ToArray();
-        WintunDevice? tunnel = null;
-        WindowsTunAddressLease? addressLease = null;
+        ITunDevice? tunnel = null;
+        IAsyncDisposable? addressLease = null;
         PeerMesh? mesh = null;
         try
         {
-            tunnel = WintunDevice.OpenBundled(adapterName);
-            addressLease = await WindowsTunAddressLease.AssignIpv4Async(
-                adapterName, localVirtualAddress, prefixLength, cancellationToken).ConfigureAwait(false);
+            if (OperatingSystem.IsWindows())
+            {
+                tunnel = WintunDevice.OpenBundled(adapterName);
+                addressLease = await WindowsTunAddressLease.AssignIpv4Async(
+                    adapterName, localVirtualAddress, prefixLength, cancellationToken).ConfigureAwait(false);
+            }
+            else if (OperatingSystem.IsLinux())
+            {
+                // Linux interface names are limited to 15 characters; the address is set by the device itself.
+                tunnel = LinuxTunDevice.Create("astrolan%d", localVirtualAddress, prefixLength);
+            }
+            else
+            {
+                throw new PlatformNotSupportedException("The virtual network is available on Windows and Linux.");
+            }
 
             uint addressValue = Ipv4Packet.ToUInt32(localVirtualAddress);
             uint mask = uint.MaxValue << (32 - prefixLength);
@@ -70,8 +83,7 @@ public sealed class WindowsVirtualNetworkHost : IAsyncDisposable
             var routeTable = new PeerRouteTable(networkAddress, prefixLength, discoveryPorts);
             mesh = new PeerMesh(routeTable);
             var engine = new VirtualNetworkEngine(tunnel, mesh);
-            return new WindowsVirtualNetworkHost(
-                tunnel, addressLease, mesh, engine, Ipv4Packet.ToUInt32(localVirtualAddress));
+            return new VirtualNetworkHost(tunnel, addressLease, mesh, engine, addressValue);
         }
         catch
         {
@@ -129,7 +141,8 @@ public sealed class WindowsVirtualNetworkHost : IAsyncDisposable
         {
             try
             {
-                await _addressLease.DisposeAsync().ConfigureAwait(false);
+                if (_addressLease is not null)
+                    await _addressLease.DisposeAsync().ConfigureAwait(false);
             }
             finally
             {

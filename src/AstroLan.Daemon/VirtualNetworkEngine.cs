@@ -11,10 +11,10 @@ public readonly record struct VirtualNetworkCounters(
     long PacketsWrittenToTunnel,
     long DroppedPackets);
 
-/// <summary>Connects the Wintun packet queue to the multi-peer IPv4 router.</summary>
+/// <summary>Connects the TUN packet queue (Wintun or /dev/net/tun) to the multi-peer IPv4 router.</summary>
 public sealed class VirtualNetworkEngine
 {
-    private readonly WintunDevice _tunnel;
+    private readonly ITunDevice _tunnel;
     private readonly PeerMesh _mesh;
     private long _tunnelPacketsRead;
     private long _peerPacketsSent;
@@ -23,7 +23,7 @@ public sealed class VirtualNetworkEngine
     private long _droppedPackets;
     private int _started;
 
-    public VirtualNetworkEngine(WintunDevice tunnel, PeerMesh mesh)
+    public VirtualNetworkEngine(ITunDevice tunnel, PeerMesh mesh)
     {
         _tunnel = tunnel ?? throw new ArgumentNullException(nameof(tunnel));
         _mesh = mesh ?? throw new ArgumentNullException(nameof(mesh));
