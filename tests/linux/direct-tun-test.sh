@@ -59,16 +59,17 @@ ip -n alB link set vethB up
 
 # Host: creates the invite. stdin is a FIFO held open so we can send PEER| and CHAT| commands later.
 mkfifo "$work/host.in" "$work/guest.in"
-ip netns exec alA env HOME="$work/a" "$DAEMON" --direct --network linuxtest --peer-id 1001 --nickname Host \
-    --tun-ip auto < "$work/host.in" > "$work/host.log" 2>&1 &
+mkdir -p "$work/a" "$work/b"
+ip netns exec alA "$DAEMON" --direct --network linuxtest --peer-id 1001 --nickname Host \
+    --identity "$work/a/id.json" --trust-store "$work/a/trust.json" --tun-ip auto < "$work/host.in" > "$work/host.log" 2>&1 &
 pids+=($!)
 exec 3> "$work/host.in"
 wait_for "$work/host.log" '^Invite code: '
 host_code="$(grep -m1 '^Invite code: ' "$work/host.log" | cut -d' ' -f3)"
 
 # Guest: joins from the host's code and prints its own reply code.
-ip netns exec alB env HOME="$work/b" "$DAEMON" --invite "$host_code" --peer-id 2002 --nickname Guest \
-    --tun-ip auto < "$work/guest.in" > "$work/guest.log" 2>&1 &
+ip netns exec alB "$DAEMON" --invite "$host_code" --peer-id 2002 --nickname Guest \
+    --identity "$work/b/id.json" --trust-store "$work/b/trust.json" --tun-ip auto < "$work/guest.in" > "$work/guest.log" 2>&1 &
 pids+=($!)
 exec 4> "$work/guest.in"
 wait_for "$work/guest.log" '^Invite code: '
@@ -95,8 +96,9 @@ echo "CHAT|$(printf 'Host\nhello from linux' | base64 -w0)" >&3
 wait_for "$work/guest.log" '^Chat message: 1001|'
 
 # The private identity key must be readable by its owner only.
-identity_file="$(find "$work/a" -name peer-identity.json -print -quit)"
-[ -n "$identity_file" ] || fail "identity file was not created under $work/a"
+identity_file="$work/a/id.json"
+[ -f "$identity_file" ] || fail "identity file $identity_file was not created"
+if cmp -s "$work/a/id.json" "$work/b/id.json"; then fail "both daemons share one identity key"; fi
 echo "Identity file: $identity_file"
 mode="$(stat -c %a "$identity_file")"
 if [ "$mode" != "600" ]; then fail "identity file mode is $mode, expected 600"; fi
