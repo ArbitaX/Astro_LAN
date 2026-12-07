@@ -32,6 +32,9 @@ public partial class MainWindow : Window
     private readonly ObservableCollection<PeerAvatarEntry> _participants = [];
     private readonly ObservableCollection<ChatMessageEntry> _chatMessages = [];
     private int _pendingLogCount;
+    private static readonly TimeSpan PingStaleAfter = TimeSpan.FromSeconds(10);
+    private readonly Dictionary<ulong, (int Milliseconds, long ReceivedAt)> _pings = new();
+    private readonly System.Windows.Threading.DispatcherTimer _pingRefresh = new() { Interval = TimeSpan.FromSeconds(2) };
     private int _logFlushScheduled;
 
     public MainWindow()
@@ -41,6 +44,7 @@ public partial class MainWindow : Window
         DarkWindowChrome.Apply(this);
         ParticipantList.ItemsSource = _participants;
         ChatMessagesList.ItemsSource = _chatMessages;
+        _pingRefresh.Tick += (_, _) => UpdatePingText(); // Drops peers that stopped answering.
         OwnNicknameText.Text = _settings.Nickname;
         _directPanelOpen = _settings.UseInviteCodes;
         ApplyLocalization();
@@ -654,7 +658,7 @@ public partial class MainWindow : Window
             var process = new Process { StartInfo = startInfo, EnableRaisingEvents = true };
             process.OutputDataReceived += (_, args) =>
             {
-                if (!TryHandleInviteCode(args.Data) && !TryHandleChatMessage(args.Data) && !TryHandleChatStatus(args.Data) && !TryHandlePeerProfile(args.Data) && !TryHandlePeerAvatar(args.Data) && !TryHandlePeerLeft(args.Data))
+                if (!TryHandleInviteCode(args.Data) && !TryHandleChatMessage(args.Data) && !TryHandleChatStatus(args.Data) && !TryHandlePeerProfile(args.Data) && !TryHandlePeerAvatar(args.Data) && !TryHandlePeerLeft(args.Data) && !TryHandlePeerPing(args.Data))
                     AppendLog(args.Data);
             };
             process.ErrorDataReceived += (_, args) => AppendLog(args.Data, isError: true);
@@ -931,6 +935,9 @@ public partial class MainWindow : Window
     private void SetRunning(bool running, string status)
     {
         SetRingCompact(running);
+        _pings.Clear();
+        _pingRefresh.IsEnabled = running;
+        UpdatePingText();
         Dispatcher.BeginInvoke(new Action(UpdateDirectControls));
         StartButton.IsEnabled = !running && _roomGrant is not null;
         StopButton.IsEnabled = running;
@@ -1108,6 +1115,8 @@ public partial class MainWindow : Window
             PeerAvatarEntry? participant = _participants.FirstOrDefault(item => item.PeerId == peerId);
             if (participant is not null)
                 _participants.Remove(participant);
+            if (_pings.Remove(peerId))
+                UpdatePingText();
             UpdateParticipantCount();
         }));
         return true;
@@ -1122,8 +1131,39 @@ public partial class MainWindow : Window
         UpdateParticipantCount();
     }
 
-    private void UpdateParticipantCount() => ParticipantCountText.Text = string.Format(
-        CultureInfo.CurrentCulture, L("RoomMembers"), _participants.Count);
+    private void UpdateParticipantCount()
+    {
+        ParticipantCountText.Text = string.Format(CultureInfo.CurrentCulture, L("RoomMembers"), _participants.Count);
+        LobbyCountText.Text = _participants.Count.ToString(CultureInfo.CurrentCulture);
+    }
+
+    /// <summary>"Peer ping: id|ms", every few seconds per peer: shown beside the ring, kept out of the log.</summary>
+    private bool TryHandlePeerPing(string? line)
+    {
+        const string prefix = "Peer ping: ";
+        if (line is null || !line.StartsWith(prefix, StringComparison.Ordinal))
+            return false;
+        string[] parts = line[prefix.Length..].Split('|', 2);
+        if (parts.Length == 2 && ulong.TryParse(parts[0], NumberStyles.None, CultureInfo.InvariantCulture, out ulong peerId) &&
+            int.TryParse(parts[1], NumberStyles.None, CultureInfo.InvariantCulture, out int milliseconds))
+            Dispatcher.BeginInvoke(new Action(() =>
+            {
+                _pings[peerId] = (milliseconds, Stopwatch.GetTimestamp());
+                UpdatePingText();
+            }));
+        return true;
+    }
+
+    /// <summary>Average round trip to the peers that answered recently; "—" with nobody to measure.</summary>
+    private void UpdatePingText()
+    {
+        long now = Stopwatch.GetTimestamp();
+        int[] fresh = _pings.Values.Where(ping => Stopwatch.GetElapsedTime(ping.ReceivedAt, now) <= PingStaleAfter)
+            .Select(static ping => ping.Milliseconds).ToArray();
+        PingValueText.Text = fresh.Length == 0
+            ? "— ms"
+            : string.Create(CultureInfo.CurrentCulture, $"{(int)Math.Round(fresh.Average())} ms");
+    }
 
     private void LeftPanelScrollViewer_ScrollChanged(object sender, System.Windows.Controls.ScrollChangedEventArgs eventArgs) =>
         UpdateLeftScrollFade();
@@ -1163,7 +1203,7 @@ public partial class MainWindow : Window
         CloseWindowButton.ToolTip = L("Close");
         NetworkSubtitleText.Text = L("NetworkSubtitle");
         ConnectionLabelText.Text = L("Connection");
-        SessionLabelText.Text = L("Session");
+        SessionLabelText.Text = L("Lobby");
         PingLabelText.Text = L("Ping");
         JoinRoomTitleText.Text = L("JoinRoom");
         RoomHintText.Text = L("RoomHint");

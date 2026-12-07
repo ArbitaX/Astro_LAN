@@ -146,12 +146,12 @@
                                       Data="M 6.3,5.2 A 8.5,8.5 0 1 0 15.7,5.2 M 11,1.5 L 11,10.5" />
                             </Grid>
                             <StackPanel HorizontalAlignment="Left" VerticalAlignment="Center" Margin="0,0,0,0">
-                                <TextBlock x:Name="SessionLabelText" Text="SESSION" Foreground="{DynamicResource MutedText}" FontSize="9" />
-                                <TextBlock Text="—" FontSize="14" FontWeight="SemiBold" />
+                                <TextBlock x:Name="SessionLabelText" Text="LOBBY" Foreground="{DynamicResource MutedText}" FontSize="9" />
+                                <TextBlock x:Name="LobbyCountText" Text="0" FontSize="14" FontWeight="SemiBold" />
                             </StackPanel>
                             <StackPanel HorizontalAlignment="Right" VerticalAlignment="Center" Margin="0,0,0,0">
                                 <TextBlock x:Name="PingLabelText" Text="PING" Foreground="{DynamicResource MutedText}" FontSize="9" HorizontalAlignment="Right" />
-                                <TextBlock Text="— ms" FontSize="14" FontWeight="SemiBold" HorizontalAlignment="Right" />
+                                <TextBlock x:Name="PingValueText" Text="— ms" FontSize="14" FontWeight="SemiBold" HorizontalAlignment="Right" />
                             </StackPanel>
                         </Grid>
                     </Border>
