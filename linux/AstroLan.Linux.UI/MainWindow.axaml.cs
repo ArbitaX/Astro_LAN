@@ -42,6 +42,10 @@ public partial class MainWindow : Window
     private DirectLaunch? _directLaunch;
     private bool _roomRequestInProgress;
     private bool _ringCompact;
+    private bool _tunPermissionMissing;
+    private static readonly TimeSpan PingStaleAfter = TimeSpan.FromSeconds(10);
+    private readonly Dictionary<ulong, (int Milliseconds, long ReceivedAt)> _pings = new();
+    private readonly DispatcherTimer _pingRefresh = new() { Interval = TimeSpan.FromSeconds(2) };
     private bool _allowClose;
 
     private sealed record DirectLaunch(string? NetworkId, string? Invite);
@@ -49,7 +53,16 @@ public partial class MainWindow : Window
     private sealed record RoomGrant(string NetworkId, string JoinToken, string? OwnerToken = null);
     private sealed record RoomDeleteRequest(string NetworkId, string OwnerToken);
     private sealed record RoomApiError(string? Error);
-    private sealed record GithubRelease([property: JsonPropertyName("tag_name")] string TagName);
+    private sealed record GithubRelease(
+        [property: JsonPropertyName("tag_name")] string TagName,
+        [property: JsonPropertyName("assets")] List<GithubAsset>? Assets);
+
+    private sealed record GithubAsset([property: JsonPropertyName("name")] string Name);
+
+    /// <summary>Releases can be Windows-only; only one carrying a Linux package is an update for this app.</summary>
+    private static bool HasLinuxPackage(GithubRelease release) =>
+        release.Assets?.Any(static asset => asset.Name.EndsWith("_linux-x64.tar.gz", StringComparison.OrdinalIgnoreCase) ||
+                                            asset.Name.EndsWith("_amd64.deb", StringComparison.OrdinalIgnoreCase)) == true;
 
     // Parameterless constructor for the Avalonia designer/XAML loader.
     public MainWindow() : this(AppSettings.Load()) { }
@@ -61,13 +74,24 @@ public partial class MainWindow : Window
         ParticipantList.ItemsSource = _participants;
         ChatMessagesList.ItemsSource = _chatMessages;
 
-        _daemon.Log += (line, isError) => Dispatcher.UIThread.Post(() => AppendLog(line, isError));
+        _daemon.Log += (line, isError) => Dispatcher.UIThread.Post(() =>
+        {
+            if (line.Contains("CAP_NET_ADMIN is required", StringComparison.Ordinal))
+                _tunPermissionMissing = true;
+            AppendLog(line, isError);
+        });
         _daemon.InviteCode += code => Dispatcher.UIThread.Post(() => ShowOwnInvite(code));
         _daemon.ChatMessage += (_, nickname, text) => Dispatcher.UIThread.Post(() => AddChatMessage(nickname, text, isOwn: false));
         _daemon.ChatNotDelivered += () => Dispatcher.UIThread.Post(() => AddChatMessage(L("ChatSystemSender"), L("ChatNoConnectedPeer"), isOwn: false));
         _daemon.PeerProfile += (peerId, nickname, avatar) => Dispatcher.UIThread.Post(() =>
             AddOrReplaceParticipant(peerId, AppSettings.IsValidNickname(nickname) ? nickname : $"Peer {peerId}", DecodeAvatar(avatar)));
         _daemon.PeerLeft += peerId => Dispatcher.UIThread.Post(() => RemoveParticipant(peerId));
+        _daemon.PeerPing += (peerId, milliseconds) => Dispatcher.UIThread.Post(() =>
+        {
+            _pings[peerId] = (milliseconds, Stopwatch.GetTimestamp());
+            UpdatePingText();
+        });
+        _pingRefresh.Tick += (_, _) => UpdatePingText(); // Drops peers that stopped answering.
         _daemon.Online += () => Dispatcher.UIThread.Post(() => SetStatus(L("Online")));
         _daemon.PeerConnected += () => Dispatcher.UIThread.Post(() => SetStatus(L("Connected")));
         _daemon.Exited += code => Dispatcher.UIThread.Post(() => OnDaemonExited(code));
@@ -95,6 +119,8 @@ public partial class MainWindow : Window
         CheckUpdatesButton.Content = L("CheckUpdates");
         SettingsButton.Content = L("Settings");
         ConnectionLabelText.Text = L("Connection");
+        LobbyLabelText.Text = L("Lobby");
+        PingLabelText.Text = L("Ping");
         CreatedRoomTitleText.Text = L("CreatedRoomTitle");
         CreatedLoginLabelText.Text = L("RoomLogin");
         CreatedPasswordLabelText.Text = L("RoomPassword");
@@ -415,17 +441,60 @@ public partial class MainWindow : Window
         }
     }
 
-    private void OnDaemonExited(int code)
+    private async void OnDaemonExited(int code)
     {
         AppendLog($"Network stopped (exit code {code}).", isError: code != 0);
         _participants.Clear();
         UpdateParticipantCount();
         SetRunning(false);
+        if (_tunPermissionMissing)
+        {
+            _tunPermissionMissing = false;
+            if (await GrantTunPermissionAsync())
+                await StartNetworkAsync();
+        }
+    }
+
+    /// <summary>
+    /// The daemon needs CAP_NET_ADMIN for the TUN interface. install.sh and the .deb grant it; a build run from the
+    /// IDE (rebuilt each time) or a failed grant does not have it, so offer to grant it through polkit.
+    /// </summary>
+    private async Task<bool> GrantTunPermissionAsync()
+    {
+        string daemon = DaemonSession.DaemonPath;
+        string setcap = File.Exists("/usr/sbin/setcap") ? "/usr/sbin/setcap" : "/usr/bin/setcap";
+        string manual = $"sudo {setcap} cap_net_admin+ep \"{daemon}\"";
+        if (!await MessageDialog.AskAsync(this, "Astro LAN", L("TunPermissionAsk"), L("Yes"), L("No")))
+            return false;
+        try
+        {
+            var startInfo = new ProcessStartInfo("pkexec") { UseShellExecute = false };
+            startInfo.ArgumentList.Add(setcap);
+            startInfo.ArgumentList.Add("cap_net_admin+ep");
+            startInfo.ArgumentList.Add(daemon);
+            using Process process = Process.Start(startInfo) ?? throw new InvalidOperationException("pkexec did not start.");
+            await process.WaitForExitAsync();
+            if (process.ExitCode == 0)
+            {
+                AppendLog("Virtual network permission granted.");
+                return true;
+            }
+            AppendLog($"Granting the virtual network permission failed (pkexec exit code {process.ExitCode}).", isError: true);
+        }
+        catch (Exception exception) when (exception is System.ComponentModel.Win32Exception or InvalidOperationException)
+        {
+            AppendLog($"Could not run pkexec: {exception.Message}", isError: true);
+        }
+        await MessageDialog.ShowAsync(this, "Astro LAN", string.Format(CultureInfo.CurrentCulture, L("TunPermissionFailed"), manual));
+        return false;
     }
 
     private void SetRunning(bool running)
     {
         SetRingCompact(running);
+        _pings.Clear();
+        _pingRefresh.IsEnabled = running;
+        UpdatePingText();
         CreateRoomButton.IsEnabled = JoinRoomButton.IsEnabled = !running;
         SettingsButton.IsEnabled = !running;
         TunCheckBox.IsEnabled = DiscoveryPortsBox.IsEnabled = !running;
@@ -474,8 +543,11 @@ public partial class MainWindow : Window
         double compactSize = PowerButton.Width * compactScale;
         double offsetX = compact ? -(ConnectionCard.Bounds.Width / 2 - compactSize / 2) : 0;
         double offsetY = compact ? -(ConnectionCard.Bounds.Height / 2 - compactSize / 2) : 0;
+        // Avalonia applies the operations left to right: scale first, then move by the full offset.
+        // "translate() scale()" scaled the offset to a third, so the button stopped on the ring over the
+        // connection label instead of going to the corner.
         PowerButton.RenderTransform = TransformOperations.Parse(compact
-            ? FormattableString.Invariant($"translate({offsetX}px, {offsetY}px) scale({compactScale})")
+            ? FormattableString.Invariant($"scale({compactScale}) translate({offsetX}px, {offsetY}px)")
             : "none");
         PowerFullContent.Opacity = compact ? 0 : 1;
         PowerCompactGlyph.Opacity = compact ? 1 : 0;
@@ -554,11 +626,27 @@ public partial class MainWindow : Window
         PeerEntry? existing = _participants.FirstOrDefault(item => item.PeerId == peerId);
         if (existing is not null)
             _participants.Remove(existing);
+        if (_pings.Remove(peerId))
+            UpdatePingText();
         UpdateParticipantCount();
     }
 
-    private void UpdateParticipantCount() =>
+    private void UpdateParticipantCount()
+    {
         ParticipantCountText.Text = string.Format(CultureInfo.CurrentCulture, L("RoomMembers"), _participants.Count);
+        LobbyCountText.Text = _participants.Count.ToString(CultureInfo.CurrentCulture);
+    }
+
+    /// <summary>Average round trip to the peers that answered recently; "—" with nobody to measure.</summary>
+    private void UpdatePingText()
+    {
+        long now = Stopwatch.GetTimestamp();
+        int[] fresh = _pings.Values.Where(ping => Stopwatch.GetElapsedTime(ping.ReceivedAt, now) <= PingStaleAfter)
+            .Select(static ping => ping.Milliseconds).ToArray();
+        PingValueText.Text = fresh.Length == 0
+            ? "— ms"
+            : string.Create(CultureInfo.CurrentCulture, $"{(int)Math.Round(fresh.Average())} ms");
+    }
 
     private static Bitmap? DecodeAvatar(string? base64)
     {
@@ -586,7 +674,7 @@ public partial class MainWindow : Window
         if (_log.Length > 60_000)
             _log.Remove(0, _log.Length - 50_000);
         LogBox.Text = _log.ToString();
-        LogBox.CaretIndex = LogBox.Text.Length;
+        Dispatcher.UIThread.Post(LogScroll.ScrollToEnd, DispatcherPriority.Background);
     }
 
     // ----- Updates (Linux: open the download page; apt installs the .deb) ---------------------------
@@ -609,7 +697,7 @@ public partial class MainWindow : Window
             GithubRelease? release = await response.Content.ReadFromJsonAsync<GithubRelease>();
             Version current = typeof(MainWindow).Assembly.GetName().Version ?? new Version(0, 0, 0);
             string currentText = $"{current.Major}.{current.Minor}.{current.Build}";
-            if (release is null || !Version.TryParse(release.TagName.TrimStart('v', 'V').Split('-', 2)[0], out Version? latest) ||
+            if (release is null || !HasLinuxPackage(release) || !Version.TryParse(release.TagName.TrimStart('v', 'V').Split('-', 2)[0], out Version? latest) ||
                 latest <= new Version(current.Major, current.Minor, Math.Max(0, current.Build)))
             {
                 await MessageDialog.ShowAsync(this, L("UpdateTitle"), string.Format(CultureInfo.CurrentCulture, L("UpdateUpToDate"), currentText));

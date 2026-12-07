@@ -55,6 +55,17 @@
                                                HorizontalAlignment="Center" />
                                 </StackPanel>
                             </Grid>
+                            <!-- Lobby size and average ping, beside the ring -->
+                            <StackPanel HorizontalAlignment="Left" VerticalAlignment="Center">
+                                <TextBlock x:Name="LobbyLabelText" Text="LOBBY" FontSize="9" FontWeight="SemiBold"
+                                           Foreground="{DynamicResource MutedText}" />
+                                <TextBlock x:Name="LobbyCountText" Text="0" FontSize="14" FontWeight="SemiBold" />
+                            </StackPanel>
+                            <StackPanel HorizontalAlignment="Right" VerticalAlignment="Center">
+                                <TextBlock x:Name="PingLabelText" Text="PING" FontSize="9" FontWeight="SemiBold"
+                                           Foreground="{DynamicResource MutedText}" HorizontalAlignment="Right" />
+                                <TextBlock x:Name="PingValueText" Text="— ms" FontSize="14" FontWeight="SemiBold" HorizontalAlignment="Right" />
+                            </StackPanel>
                             <Panel x:Name="PowerButton" Width="124" Height="124" Cursor="Hand" ZIndex="2"
                                    HorizontalAlignment="Center" VerticalAlignment="Center" Background="Transparent"
                                    PointerReleased="PowerButton_PointerReleased">
@@ -74,15 +85,19 @@
                                             <DoubleTransition Property="Opacity" Duration="0:0:0.25" />
                                         </Transitions>
                                     </StackPanel.Transitions>
-                                    <Path Width="30" Height="30" Stretch="Uniform" Stroke="White" StrokeThickness="2.4"
+                                    <!-- The glyph is 17 x 19.3 units: give it that aspect, or Uniform leaves a gap on the right and the icon
+                                         sits left of centre. -->
+                                    <Path Width="26.4" Height="30" Stretch="Uniform" Stroke="White" StrokeThickness="2.4"
                                           StrokeLineCap="Round" HorizontalAlignment="Center" Margin="0,2"
                                           Data="M 6.3,5.2 A 8.5,8.5 0 1 0 15.7,5.2 M 11,1.5 L 11,10.5" />
                                     <TextBlock x:Name="PowerButtonText" Text="Start network" FontSize="12" FontWeight="SemiBold"
                                                Foreground="White" HorizontalAlignment="Center" TextAlignment="Center"
                                                TextWrapping="Wrap" MaxWidth="100" />
                                 </StackPanel>
-                                <Path x:Name="PowerCompactGlyph" Width="58" Height="58" Stretch="Uniform" Stroke="White" StrokeThickness="4.5"
-                                      StrokeLineCap="Round" Opacity="0" HorizontalAlignment="Center" VerticalAlignment="Center"
+                                <!-- Same aspect fix; the bottom margin lifts the ring (the stem above it makes the box top-heavy)
+                                     so the circle sits in the middle of the small button. -->
+                                <Path x:Name="PowerCompactGlyph" Width="51" Height="58" Stretch="Uniform" Stroke="White" StrokeThickness="4.5"
+                                      StrokeLineCap="Round" Opacity="0" HorizontalAlignment="Center" VerticalAlignment="Center" Margin="0,0,0,7"
                                       Data="M 6.3,5.2 A 8.5,8.5 0 1 0 15.7,5.2 M 11,1.5 L 11,10.5">
                                     <Path.Transitions>
                                         <Transitions>
@@ -234,8 +249,12 @@
                     </Border>
 
                     <Expander Grid.Row="4" x:Name="ActivityExpander" IsExpanded="True" HorizontalAlignment="Stretch">
-                        <TextBox x:Name="LogBox" IsReadOnly="True" TextWrapping="Wrap" AcceptsReturn="True" Height="170"
-                                 FontFamily="monospace" FontSize="10" Background="{DynamicResource LogBackground}" />
+                        <!-- Read-only text, not a TextBox: it can be selected and copied but does not look like an input. -->
+                        <Border Height="170" CornerRadius="8" Padding="8,6" Background="{DynamicResource LogBackground}">
+                            <ScrollViewer x:Name="LogScroll" VerticalScrollBarVisibility="Auto">
+                                <SelectableTextBlock x:Name="LogBox" TextWrapping="Wrap" FontFamily="monospace" FontSize="10" />
+                            </ScrollViewer>
+                        </Border>
                     </Expander>
                 </Grid>
             </Border>

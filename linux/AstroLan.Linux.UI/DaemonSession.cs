@@ -13,6 +13,7 @@ internal sealed class DaemonSession
 {
     private Process? _process;
     private string? _controlPipeName;
+    private Task? _stopping;
 
     public event Action<string, bool>? Log;
     public event Action<string>? InviteCode;
@@ -20,6 +21,7 @@ internal sealed class DaemonSession
     public event Action? ChatNotDelivered;
     public event Action<ulong, string, string?>? PeerProfile;
     public event Action<ulong>? PeerLeft;
+    public event Action<ulong, int>? PeerPing;
     public event Action? Online;
     public event Action? PeerConnected;
     public event Action<int>? Exited;
@@ -49,6 +51,14 @@ internal sealed class DaemonSession
         };
         foreach (string argument in arguments)
             startInfo.ArgumentList.Add(argument);
+        // An IDE or profiler running this app sets these for its own process. The daemon must not inherit them:
+        // with CAP_NET_ADMIN it runs as a privileged (non-dumpable) process the debugger cannot attach to, so a
+        // suspending diagnostic port leaves it paused at startup forever, unable to start or stop.
+        foreach (string key in startInfo.Environment.Keys.Where(static key =>
+                     key.StartsWith("DOTNET_DiagnosticPorts", StringComparison.OrdinalIgnoreCase) ||
+                     key.StartsWith("DOTNET_DefaultDiagnosticPort", StringComparison.OrdinalIgnoreCase) ||
+                     key.StartsWith("CORECLR_", StringComparison.OrdinalIgnoreCase)).ToList())
+            startInfo.Environment.Remove(key);
         _controlPipeName = $"AstroLanUI_{Environment.ProcessId}_{Guid.NewGuid():N}";
         startInfo.ArgumentList.Add("--control-pipe");
         startInfo.ArgumentList.Add(_controlPipeName);
@@ -65,6 +75,9 @@ internal sealed class DaemonSession
         process.ErrorDataReceived += (_, args) => { if (args.Data is not null) Log?.Invoke(args.Data, true); };
         process.Exited += (_, _) =>
         {
+            // Exited can fire before the last output lines are read; wait for them so the window sees every line
+            // (such as a missing-permission error) before it handles the exit.
+            try { process.WaitForExit(); } catch (InvalidOperationException) { }
             int code;
             try { code = process.ExitCode; } catch (InvalidOperationException) { code = -1; }
             if (ReferenceEquals(_process, process))
@@ -88,7 +101,15 @@ internal sealed class DaemonSession
         await process.StandardInput.FlushAsync();
     }
 
-    public async Task StopAsync()
+    /// <summary>Stops the network; repeated calls while a stop is in progress share it.</summary>
+    public Task StopAsync()
+    {
+        if (_stopping is { IsCompleted: false })
+            return _stopping;
+        return _stopping = StopCoreAsync();
+    }
+
+    private async Task StopCoreAsync()
     {
         Process? process = _process;
         string? pipeName = _controlPipeName;
@@ -138,6 +159,15 @@ internal sealed class DaemonSession
         {
             Log?.Invoke(line, true);
             ChatNotDelivered?.Invoke();
+            return;
+        }
+        if (TryPrefix(line, "Peer ping: ", out string ping))
+        {
+            // Every few seconds per peer: keep it out of the activity log.
+            string[] parts = ping.Split('|', 2);
+            if (parts.Length == 2 && ulong.TryParse(parts[0], NumberStyles.None, CultureInfo.InvariantCulture, out ulong peerId) &&
+                int.TryParse(parts[1], NumberStyles.None, CultureInfo.InvariantCulture, out int milliseconds))
+                PeerPing?.Invoke(peerId, milliseconds);
             return;
         }
         if (TryPrefix(line, "Peer profile: ", out string profile))
