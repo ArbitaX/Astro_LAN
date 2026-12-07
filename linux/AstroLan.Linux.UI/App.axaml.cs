@@ -11,6 +11,7 @@ public partial class App : Application
 
     public override void OnFrameworkInitializationCompleted()
     {
+        DesktopIntegration.EnsureRegistered(); // Dock icon for copies run without installing.
         AppSettings settings = AppSettings.Load();
         ThemeManager.Apply(settings.Theme);
         if (ApplicationLifetime is IClassicDesktopStyleApplicationLifetime desktop)
