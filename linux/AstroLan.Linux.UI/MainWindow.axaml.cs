@@ -29,8 +29,8 @@ public sealed record ChatEntry(string Sender, string Text, bool IsOwn);
 
 public partial class MainWindow : Window
 {
-    private const string ReleasesApi = "https://api.github.com/repos/ArbitaX/Astrolan/releases/latest";
-    private const string ReleasesPage = "https://github.com/ArbitaX/Astrolan/releases/latest";
+    private const string ReleasesApi = "https://api.github.com/repos/ArbitaX/Astro_LAN/releases/latest";
+    private const string ReleasesPage = "https://github.com/ArbitaX/Astro_LAN/releases/latest";
     private static readonly HttpClient Http = new() { Timeout = TimeSpan.FromSeconds(90) };
 
     private AppSettings _settings;

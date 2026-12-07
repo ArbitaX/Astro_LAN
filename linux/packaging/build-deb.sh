@@ -33,7 +33,7 @@ Architecture: amd64
 Installed-Size: $size_kb
 Depends: libc6, libstdc++6, libssl3 | libssl1.1, libfontconfig1, libx11-6, libice6, libsm6, libcap2-bin
 Maintainer: Astro LAN <noreply@github.com>
-Homepage: https://github.com/ArbitaX/Astrolan
+Homepage: https://github.com/ArbitaX/Astro_LAN
 Description: Private virtual LAN for playing games with friends
  Astro LAN connects friends over an encrypted peer-to-peer network, through a
  room on a signaling server or with invite codes and no server at all, and

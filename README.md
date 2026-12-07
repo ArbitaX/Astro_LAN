@@ -4,8 +4,8 @@ Make your virtual LAN.
 
 ## Install
 
-- **Windows 10/11:** download `AstroLAN-Setup-<version>-win-x64.exe` from [Releases](https://github.com/ArbitaX/Astrolan/releases/latest). Later updates install from the app's *Check updates* button.
-- **Debian / Ubuntu / Linux Mint (x64):** download `astrolan_<version>_amd64.deb` from [Releases](https://github.com/ArbitaX/Astrolan/releases/latest), then:
+- **Windows 10/11:** download `AstroLAN-Setup-<version>-win-x64.exe` from [Releases](https://github.com/ArbitaX/Astro_LAN/releases/latest). Later updates install from the app's *Check updates* button.
+- **Debian / Ubuntu / Linux Mint (x64):** download `astrolan_<version>_amd64.deb` from [Releases](https://github.com/ArbitaX/Astro_LAN/releases/latest), then:
 
   ```bash
   sudo apt install ./astrolan_<version>_amd64.deb

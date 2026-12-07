@@ -121,7 +121,7 @@ public partial class MainWindow : Window
             using var client = new HttpClient { Timeout = TimeSpan.FromMinutes(3) };
             client.DefaultRequestHeaders.UserAgent.ParseAdd("AstroLan-Updater/1.0");
             client.DefaultRequestHeaders.Accept.ParseAdd("application/vnd.github+json");
-            using HttpResponseMessage response = await client.GetAsync("https://api.github.com/repos/ArbitaX/Astrolan/releases/latest");
+            using HttpResponseMessage response = await client.GetAsync("https://api.github.com/repos/ArbitaX/Astro_LAN/releases/latest");
             if (response.StatusCode == HttpStatusCode.NotFound)
             {
                 DarkMessageBox.Show(this, L("UpdateNoReleases"), L("UpdateTitle"), MessageBoxButton.OK, MessageBoxImage.Information, language: _settings.Language);
