@@ -5,6 +5,11 @@
     <Application.Styles>
         <FluentTheme />
 
+        <!-- No white focus frame around controls when moving with Tab. -->
+        <Style Selector=":is(Control)">
+            <Setter Property="FocusAdorner" Value="{x:Null}" />
+        </Style>
+
         <Style Selector="Window">
             <Setter Property="Background" Value="{DynamicResource WindowBackground}" />
             <Setter Property="Foreground" Value="{DynamicResource PrimaryText}" />
