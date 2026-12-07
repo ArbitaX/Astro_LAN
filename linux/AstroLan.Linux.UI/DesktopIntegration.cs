@@ -33,7 +33,7 @@ internal static class DesktopIntegration
             if (!File.Exists(iconPath))
             {
                 Directory.CreateDirectory(Path.GetDirectoryName(iconPath)!);
-                using Stream icon = AssetLoader.Open(new Uri("avares://astrolan/Assets/astro-symbol.png"));
+                using Stream icon = AssetLoader.Open(new Uri("avares://AstroLan.App/Assets/astro-symbol.png"));
                 using FileStream file = File.Create(iconPath);
                 icon.CopyTo(file);
             }

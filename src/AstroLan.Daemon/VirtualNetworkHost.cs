@@ -61,7 +61,12 @@ public sealed class VirtualNetworkHost : IAsyncDisposable
         PeerMesh? mesh = null;
         try
         {
-            if (OperatingSystem.IsWindows())
+            if (TunDeviceFactory.Create is { } createTunnel)
+            {
+                // The hosting app provides the interface (Android: VpnService).
+                tunnel = createTunnel(localVirtualAddress, prefixLength, 1380);
+            }
+            else if (OperatingSystem.IsWindows())
             {
                 tunnel = WintunDevice.OpenBundled(adapterName);
                 addressLease = await WindowsTunAddressLease.AssignIpv4Async(

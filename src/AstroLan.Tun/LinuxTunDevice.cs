@@ -14,6 +14,7 @@ namespace AstroLan.Tun;
 /// the kernel removes it, with its address and route, when the file descriptor is closed.
 /// </summary>
 [SupportedOSPlatform("linux")]
+[SupportedOSPlatform("android")]
 public sealed class LinuxTunDevice : ITunDevice
 {
     private const int MaximumIpPacketSize = 0xFFFF;
@@ -45,6 +46,16 @@ public sealed class LinuxTunDevice : ITunDevice
     }
 
     public string InterfaceName { get; }
+
+    /// <summary>
+    /// Takes over an interface that is already configured and up, such as the descriptor Android's VpnService
+    /// returns. The device owns the descriptor and closes it on disposal.
+    /// </summary>
+    public static LinuxTunDevice FromDescriptor(int fd, string name)
+    {
+        ArgumentOutOfRangeException.ThrowIfNegative(fd);
+        return new LinuxTunDevice(fd, name);
+    }
 
     /// <summary>Creates the interface, assigns the IPv4 address and brings it up.</summary>
     public static LinuxTunDevice Create(string requestedName, IPAddress address, int prefixLength, int mtu = 1380)

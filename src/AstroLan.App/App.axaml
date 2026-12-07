@@ -1,6 +1,6 @@
 <Application xmlns="https://github.com/avaloniaui"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-             x:Class="AstroLan.Linux.UI.App"
+             x:Class="AstroLan.App.App"
              RequestedThemeVariant="Dark">
     <Application.Styles>
         <FluentTheme />
@@ -113,6 +113,14 @@
                     </KeyFrame>
                 </Animation>
             </Style.Animations>
+        </Style>
+
+        <!-- Dialogs drawn over the main view -->
+        <Style Selector="Border.dialog">
+            <Setter Property="BorderBrush" Value="{DynamicResource PopupBorder}" />
+            <Setter Property="BorderThickness" Value="1" />
+            <Setter Property="Padding" Value="22" />
+            <Setter Property="BoxShadow" Value="0 12 40 0 #66000000" />
         </Style>
 
         <!-- Chat bubbles -->

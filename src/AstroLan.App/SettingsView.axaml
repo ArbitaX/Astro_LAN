@@ -1,9 +1,10 @@
-<Window xmlns="https://github.com/avaloniaui"
-        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-        x:Class="AstroLan.Linux.UI.SettingsWindow"
-        Title="Astro LAN Settings" Width="470" Height="640" CanResize="False"
-        WindowStartupLocation="CenterOwner" ShowInTaskbar="False">
-    <Grid RowDefinitions="Auto,*,Auto" Margin="24">
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             x:Class="AstroLan.App.SettingsView"
+             HorizontalAlignment="Center" VerticalAlignment="Center" Margin="12">
+  <!-- Shown over the main view: a card that fits a phone screen as well as a desktop window. -->
+  <Border Classes="card dialog" MaxWidth="470" MaxHeight="640">
+    <Grid RowDefinitions="Auto,*,Auto">
         <StackPanel Margin="0,0,0,16">
             <TextBlock x:Name="SettingsTitleText" FontSize="21" FontWeight="Bold" />
             <TextBlock x:Name="SettingsDescriptionText" Classes="muted" Margin="0,4,0,0" />
@@ -27,7 +28,7 @@
                 <TextBox x:Name="NicknameBox" MaxLength="24" />
 
                 <TextBlock x:Name="AvatarLabel" Classes="muted" Margin="0,8,0,0" />
-                <StackPanel Orientation="Horizontal" Spacing="12">
+                <Grid ColumnDefinitions="Auto,12,*">
                     <Border Width="68" Height="68" CornerRadius="34" ClipToBounds="True" Background="{DynamicResource AvatarBackground}">
                         <Panel>
                             <TextBlock x:Name="AvatarInitial" FontSize="28" FontWeight="Bold" Foreground="{DynamicResource AccentSoftText}"
@@ -35,14 +36,14 @@
                             <Image x:Name="AvatarPreview" Stretch="UniformToFill" />
                         </Panel>
                     </Border>
-                    <StackPanel VerticalAlignment="Center" Spacing="6">
-                        <StackPanel Orientation="Horizontal" Spacing="8">
+                    <StackPanel Grid.Column="2" VerticalAlignment="Center" Spacing="6">
+                        <WrapPanel Orientation="Horizontal" ItemSpacing="8" LineSpacing="6">
                             <Button x:Name="ChooseAvatarButton" Classes="accent" Click="ChooseAvatarButton_Click" />
                             <Button x:Name="DefaultAvatarButton" Classes="secondary" Click="DefaultAvatarButton_Click" />
-                        </StackPanel>
+                        </WrapPanel>
                         <TextBlock x:Name="AvatarHintText" Classes="muted" FontSize="10" />
                     </StackPanel>
-                </StackPanel>
+                </Grid>
 
                 <CheckBox x:Name="UseInviteCodesCheckBox" Margin="0,10,0,0" IsCheckedChanged="UseInviteCodesCheckBox_Changed" />
                 <TextBlock x:Name="UseInviteCodesHintText" Classes="muted" TextWrapping="Wrap" />
@@ -64,4 +65,5 @@
             <Button x:Name="SaveButton" Classes="accent" MinWidth="90" IsDefault="True" Click="SaveButton_Click" />
         </StackPanel>
     </Grid>
-</Window>
+  </Border>
+</UserControl>

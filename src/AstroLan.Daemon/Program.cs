@@ -65,11 +65,18 @@ using NamedPipeServerStream? controlPipe = options.ControlPipeName is null
         PipeTransmissionMode.Byte, PipeOptions.Asynchronous | PipeOptions.CurrentUserOnly);
 Task? controlPipeTask = controlPipe is null ? null : ListenForStopAsync(controlPipe, shutdown);
 Task? chatInputTask = null;
-Console.CancelKeyPress += (_, eventArgs) =>
+try
 {
-    eventArgs.Cancel = true;
-    shutdown.Cancel();
-};
+    Console.CancelKeyPress += (_, eventArgs) =>
+    {
+        eventArgs.Cancel = true;
+        shutdown.Cancel();
+    };
+}
+catch (PlatformNotSupportedException)
+{
+    // Hosted inside an app (Android) there is no console; the control pipe stops the daemon.
+}
 
 var sockets = new List<Socket>();
 var hubs = new List<UdpPeerHub>();
@@ -422,7 +429,7 @@ static async Task ListenForChatAsync(PeerConnectionCoordinator coordinator, Acti
 {
     while (!cancellationToken.IsCancellationRequested)
     {
-        string? command = await Console.In.ReadLineAsync(cancellationToken);
+        string? command = await (DaemonHost.Input ?? Console.In).ReadLineAsync(cancellationToken);
         if (command is null)
             return;
         command = command.TrimStart('﻿');

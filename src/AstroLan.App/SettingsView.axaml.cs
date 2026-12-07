@@ -6,17 +6,17 @@ using Avalonia.Interactivity;
 using Avalonia.Media.Imaging;
 using Avalonia.Platform.Storage;
 
-namespace AstroLan.Linux.UI;
+namespace AstroLan.App;
 
-public partial class SettingsWindow : Window
+public partial class SettingsView : UserControl
 {
+    private readonly TaskCompletionSource<bool> _completion = new();
+    private readonly Panel _dialogLayer;
     private string? _avatarPngBase64;
 
-    // Parameterless constructor for the Avalonia designer/XAML loader.
-    public SettingsWindow() : this(new AppSettings(), null) { }
-
-    internal SettingsWindow(AppSettings settings, string? networkId)
+    internal SettingsView(AppSettings settings, string? networkId, Panel dialogLayer)
     {
+        _dialogLayer = dialogLayer;
         InitializeComponent();
         SelectByTag(LanguageBox, Localization.Normalize(settings.Language));
         SelectByTag(ThemeBox, ThemeManager.Normalize(settings.Theme));
@@ -31,6 +31,9 @@ public partial class SettingsWindow : Window
         UpdateServerFields();
         ApplyLocalization();
     }
+
+    /// <summary>True when the user saved, false when cancelled.</summary>
+    public Task<bool> Completion => _completion.Task;
 
     private string SelectedLanguage => Localization.Normalize(SelectedTag(LanguageBox));
     private string SelectedTheme => ThemeManager.Normalize(SelectedTag(ThemeBox));
@@ -49,7 +52,6 @@ public partial class SettingsWindow : Window
 
     private void ApplyLocalization()
     {
-        Title = L("WindowTitle");
         SettingsTitleText.Text = L("Settings");
         SettingsDescriptionText.Text = L("SettingsDescription");
         LanguageLabel.Text = L("Language");
@@ -79,7 +81,7 @@ public partial class SettingsWindow : Window
             ApplyLocalization();
     }
 
-    // Live preview; MainWindow re-applies the saved theme if the dialog is cancelled.
+    // Live preview; MainView re-applies the saved theme if the dialog is cancelled.
     private void ThemeBox_SelectionChanged(object? sender, SelectionChangedEventArgs e)
     {
         if (IsInitialized)
@@ -97,7 +99,9 @@ public partial class SettingsWindow : Window
 
     private async void ChooseAvatarButton_Click(object? sender, RoutedEventArgs e)
     {
-        IReadOnlyList<IStorageFile> files = await StorageProvider.OpenFilePickerAsync(new FilePickerOpenOptions
+        if (TopLevel.GetTopLevel(this)?.StorageProvider is not { } storage)
+            return;
+        IReadOnlyList<IStorageFile> files = await storage.OpenFilePickerAsync(new FilePickerOpenOptions
         {
             Title = L("ChooseAvatarTitle"),
             AllowMultiple = false,
@@ -120,7 +124,7 @@ public partial class SettingsWindow : Window
         }
         catch (Exception exception) when (exception is IOException or InvalidOperationException or ArgumentException or NotSupportedException)
         {
-            await MessageDialog.ShowAsync(this, "Astro LAN", exception.Message);
+            await MessageOverlay.ShowAsync(_dialogLayer, "Astro LAN", exception.Message);
         }
     }
 
@@ -164,18 +168,18 @@ public partial class SettingsWindow : Window
     {
         if (UseInviteCodesCheckBox.IsChecked != true && !AppSettings.IsValidSignalingAddress(SignalingAddressBox.Text))
         {
-            await MessageDialog.ShowAsync(this, L("WindowTitle"), L("InvalidSignal"));
+            await MessageOverlay.ShowAsync(_dialogLayer, L("WindowTitle"), L("InvalidSignal"));
             return;
         }
         if (!AppSettings.IsValidNickname((NicknameBox.Text ?? string.Empty).Trim()))
         {
-            await MessageDialog.ShowAsync(this, L("WindowTitle"), L("InvalidNickname"));
+            await MessageOverlay.ShowAsync(_dialogLayer, L("WindowTitle"), L("InvalidNickname"));
             return;
         }
-        Close(true);
+        _completion.TrySetResult(true);
     }
 
-    private void CancelButton_Click(object? sender, RoutedEventArgs e) => Close(false);
+    private void CancelButton_Click(object? sender, RoutedEventArgs e) => _completion.TrySetResult(false);
 
     private static void SelectByTag(ComboBox box, string tag) =>
         box.SelectedItem = box.Items.OfType<ComboBoxItem>().FirstOrDefault(item => (item.Tag as string) == tag);

@@ -1,17 +1,16 @@
-using System.Diagnostics;
 using System.Globalization;
 using System.IO.Pipes;
 using System.Text;
 
-namespace AstroLan.Linux.UI;
+namespace AstroLan.App;
 
 /// <summary>
-/// Runs AstroLan.Daemon and turns its line protocol (stdout) into events. Events are raised on background
-/// threads; the window marshals them to the UI thread.
+/// Runs AstroLan.Daemon and turns its line protocol (standard output) into events. How the daemon runs is up to the
+/// platform: a separate process on Linux, inside the app on Android. Events are raised on background threads; the
+/// view marshals them to the UI thread.
 /// </summary>
-internal sealed class DaemonSession
+public abstract class DaemonSession
 {
-    private Process? _process;
     private string? _controlPipeName;
     private Task? _stopping;
 
@@ -26,80 +25,27 @@ internal sealed class DaemonSession
     public event Action? PeerConnected;
     public event Action<int>? Exited;
 
-    public bool IsRunning => _process is { HasExited: false };
+    public abstract bool IsRunning { get; }
 
-    public static string DaemonPath => Path.Combine(AppContext.BaseDirectory, "daemon",
-        OperatingSystem.IsWindows() ? "AstroLan.Daemon.exe" : "AstroLan.Daemon");
-
+    /// <summary>Starts the daemon with these arguments; a control pipe for a clean stop is added.</summary>
     public void Start(IReadOnlyList<string> arguments, IReadOnlyDictionary<string, string?> environment)
     {
         if (IsRunning)
             throw new InvalidOperationException("The network is already running.");
-        if (!File.Exists(DaemonPath))
-            throw new FileNotFoundException("The network component (daemon) was not found beside the app.", DaemonPath);
-
-        var startInfo = new ProcessStartInfo(DaemonPath)
-        {
-            WorkingDirectory = Path.GetDirectoryName(DaemonPath)!,
-            UseShellExecute = false,
-            CreateNoWindow = true,
-            RedirectStandardInput = true,
-            RedirectStandardOutput = true,
-            RedirectStandardError = true,
-            StandardOutputEncoding = Encoding.UTF8,
-            StandardErrorEncoding = Encoding.UTF8
-        };
-        foreach (string argument in arguments)
-            startInfo.ArgumentList.Add(argument);
-        // An IDE or profiler running this app sets these for its own process. The daemon must not inherit them:
-        // with CAP_NET_ADMIN it runs as a privileged (non-dumpable) process the debugger cannot attach to, so a
-        // suspending diagnostic port leaves it paused at startup forever, unable to start or stop.
-        foreach (string key in startInfo.Environment.Keys.Where(static key =>
-                     key.StartsWith("DOTNET_DiagnosticPorts", StringComparison.OrdinalIgnoreCase) ||
-                     key.StartsWith("DOTNET_DefaultDiagnosticPort", StringComparison.OrdinalIgnoreCase) ||
-                     key.StartsWith("CORECLR_", StringComparison.OrdinalIgnoreCase)).ToList())
-            startInfo.Environment.Remove(key);
         _controlPipeName = $"AstroLanUI_{Environment.ProcessId}_{Guid.NewGuid():N}";
-        startInfo.ArgumentList.Add("--control-pipe");
-        startInfo.ArgumentList.Add(_controlPipeName);
-        foreach ((string key, string? value) in environment)
-        {
-            if (value is null)
-                startInfo.Environment.Remove(key);
-            else
-                startInfo.Environment[key] = value;
-        }
-
-        var process = new Process { StartInfo = startInfo, EnableRaisingEvents = true };
-        process.OutputDataReceived += (_, args) => HandleLine(args.Data);
-        process.ErrorDataReceived += (_, args) => { if (args.Data is not null) Log?.Invoke(args.Data, true); };
-        process.Exited += (_, _) =>
-        {
-            // Exited can fire before the last output lines are read; wait for them so the window sees every line
-            // (such as a missing-permission error) before it handles the exit.
-            try { process.WaitForExit(); } catch (InvalidOperationException) { }
-            int code;
-            try { code = process.ExitCode; } catch (InvalidOperationException) { code = -1; }
-            if (ReferenceEquals(_process, process))
-            {
-                _process = null;
-                _controlPipeName = null;
-            }
-            Exited?.Invoke(code);
-        };
-        if (!process.Start())
-            throw new InvalidOperationException("Could not start the network component.");
-        _process = process;
-        process.BeginOutputReadLine();
-        process.BeginErrorReadLine();
+        StartCore([.. arguments, "--control-pipe", _controlPipeName], environment);
     }
 
-    public async Task SendLineAsync(string line)
-    {
-        Process process = _process ?? throw new InvalidOperationException("The network is not running.");
-        await process.StandardInput.WriteLineAsync(line);
-        await process.StandardInput.FlushAsync();
-    }
+    protected abstract void StartCore(IReadOnlyList<string> arguments, IReadOnlyDictionary<string, string?> environment);
+
+    /// <summary>Writes one command line (CHAT|..., PEER|...) to the daemon's standard input.</summary>
+    public abstract Task SendLineAsync(string line);
+
+    /// <summary>Waits for the daemon to end; false when it did not end in time.</summary>
+    protected abstract Task<bool> WaitForExitAsync(TimeSpan timeout);
+
+    /// <summary>Ends a daemon that ignored the stop request.</summary>
+    protected abstract void ForceStop();
 
     /// <summary>Stops the network; repeated calls while a stop is in progress share it.</summary>
     public Task StopAsync()
@@ -111,9 +57,8 @@ internal sealed class DaemonSession
 
     private async Task StopCoreAsync()
     {
-        Process? process = _process;
         string? pipeName = _controlPipeName;
-        if (process is null || process.HasExited || pipeName is null)
+        if (!IsRunning || pipeName is null)
             return;
         try
         {
@@ -126,19 +71,27 @@ internal sealed class DaemonSession
         }
         catch (Exception exception) when (exception is IOException or OperationCanceledException or TimeoutException)
         {
-            Log?.Invoke($"Could not request a clean stop: {exception.Message}", true);
+            OnLog($"Could not request a clean stop: {exception.Message}", isError: true);
         }
 
-        using var exitTimeout = new CancellationTokenSource(TimeSpan.FromSeconds(12));
-        try { await process.WaitForExitAsync(exitTimeout.Token); }
-        catch (OperationCanceledException)
+        if (!await WaitForExitAsync(TimeSpan.FromSeconds(12)))
         {
-            Log?.Invoke("The network did not stop in time; forcing it to close.", true);
-            try { process.Kill(entireProcessTree: true); } catch (InvalidOperationException) { }
+            OnLog("The network did not stop in time; forcing it to close.", isError: true);
+            ForceStop();
         }
     }
 
-    private void HandleLine(string? line)
+    /// <summary>Called by the platform once the daemon has ended and all its output was handled.</summary>
+    protected void OnExited(int code)
+    {
+        _controlPipeName = null;
+        Exited?.Invoke(code);
+    }
+
+    protected void OnLog(string line, bool isError) => Log?.Invoke(line, isError);
+
+    /// <summary>Handles one line of the daemon's standard output.</summary>
+    protected void HandleLine(string? line)
     {
         if (line is null)
             return;

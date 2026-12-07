@@ -18,7 +18,7 @@ using Avalonia.Media.Imaging;
 using Avalonia.Media.Transformation;
 using Avalonia.Threading;
 
-namespace AstroLan.Linux.UI;
+namespace AstroLan.App;
 
 public sealed record PeerEntry(ulong PeerId, string Nickname, Bitmap? Avatar)
 {
@@ -27,14 +27,15 @@ public sealed record PeerEntry(ulong PeerId, string Nickname, Bitmap? Avatar)
 
 public sealed record ChatEntry(string Sender, string Text, bool IsOwn);
 
-public partial class MainWindow : Window
+public partial class MainView : UserControl, IAppHost
 {
     private const string ReleasesApi = "https://api.github.com/repos/ArbitaX/Astro_LAN/releases/latest";
     private const string ReleasesPage = "https://github.com/ArbitaX/Astro_LAN/releases/latest";
     private static readonly HttpClient Http = new() { Timeout = TimeSpan.FromSeconds(90) };
 
     private AppSettings _settings;
-    private readonly DaemonSession _daemon = new();
+    private readonly IAppPlatform _platform;
+    private readonly DaemonSession _daemon;
     private readonly ObservableCollection<PeerEntry> _participants = [];
     private readonly ObservableCollection<ChatEntry> _chatMessages = [];
     private readonly StringBuilder _log = new();
@@ -46,7 +47,7 @@ public partial class MainWindow : Window
     private static readonly TimeSpan PingStaleAfter = TimeSpan.FromSeconds(10);
     private readonly Dictionary<ulong, (int Milliseconds, long ReceivedAt)> _pings = new();
     private readonly DispatcherTimer _pingRefresh = new() { Interval = TimeSpan.FromSeconds(2) };
-    private bool _allowClose;
+    private bool? _narrowLayout;
 
     private sealed record DirectLaunch(string? NetworkId, string? Invite);
     private sealed record RoomCredentialRequest(string Login, string Password);
@@ -59,24 +60,18 @@ public partial class MainWindow : Window
 
     private sealed record GithubAsset([property: JsonPropertyName("name")] string Name);
 
-    /// <summary>Releases can be Windows-only; only one carrying a Linux package is an update for this app.</summary>
-    private static bool HasLinuxPackage(GithubRelease release) =>
-        release.Assets?.Any(static asset => asset.Name.EndsWith("_linux-x64.tar.gz", StringComparison.OrdinalIgnoreCase) ||
-                                            asset.Name.EndsWith("_amd64.deb", StringComparison.OrdinalIgnoreCase)) == true;
-
-    // Parameterless constructor for the Avalonia designer/XAML loader.
-    public MainWindow() : this(AppSettings.Load()) { }
-
-    internal MainWindow(AppSettings settings)
+    internal MainView(AppSettings settings, IAppPlatform platform)
     {
         _settings = settings;
+        _platform = platform;
+        _daemon = platform.CreateDaemonSession();
         InitializeComponent();
         ParticipantList.ItemsSource = _participants;
         ChatMessagesList.ItemsSource = _chatMessages;
 
         _daemon.Log += (line, isError) => Dispatcher.UIThread.Post(() =>
         {
-            if (line.Contains("CAP_NET_ADMIN is required", StringComparison.Ordinal))
+            if (_platform.IsTunPermissionError(line))
                 _tunPermissionMissing = true;
             AppendLog(line, isError);
         });
@@ -98,7 +93,7 @@ public partial class MainWindow : Window
 
         RoomLoginBox.TextChanged += (_, _) => ForgetRoomGrantIfEdited();
         RoomPasswordBox.TextChanged += (_, _) => ForgetRoomGrantIfEdited();
-        Closing += Window_Closing;
+        SizeChanged += (_, e) => UpdateLayoutMode(e.NewSize.Width);
 
         ApplySettingsToUi();
         SetRunning(false);
@@ -106,7 +101,52 @@ public partial class MainWindow : Window
 
     // ----- Settings, localization, theme -------------------------------------------------------------
 
-    private string L(string key) => Localization.Get(key, _settings.Language);
+    public string L(string key) => Localization.Get(key, _settings.Language);
+
+    // ----- What the platform code may use (IAppHost) -------------------------------------------------
+
+    public void Log(string line, bool isError = false) => AppendLog(line, isError);
+    public Task ShowMessageAsync(string title, string message) => MessageOverlay.ShowAsync(DialogLayer, title, message);
+    public Task<bool> AskAsync(string title, string message, string yesText, string noText) =>
+        MessageOverlay.AskAsync(DialogLayer, title, message, yesText, noText);
+
+    public bool IsNetworkRunning => _daemon.IsRunning;
+    public Task StopNetworkAsync() => _daemon.StopAsync();
+
+    // ----- Layout: two columns on wide screens, one scrolling column on phones -----------------------
+
+    private void UpdateLayoutMode(double width)
+    {
+        bool narrow = width < 760;
+        if (_narrowLayout == narrow)
+            return;
+        _narrowLayout = narrow;
+        RootGrid.Margin = narrow ? new Thickness(12, 12, 12, 10) : new Thickness(26, 18, 26, 16);
+
+        // Header: on a phone the buttons go under the title.
+        Grid.SetRow(HeaderButtons, narrow ? 1 : 0);
+        Grid.SetColumn(HeaderButtons, narrow ? 0 : 2);
+        Grid.SetColumnSpan(HeaderButtons, narrow ? 3 : 1);
+        HeaderButtons.HorizontalAlignment = narrow ? Avalonia.Layout.HorizontalAlignment.Left : Avalonia.Layout.HorizontalAlignment.Stretch;
+        HeaderButtons.Margin = narrow ? new Thickness(0, 12, 0, 0) : new Thickness(0);
+
+        // Body: the left cards and then the chat, in one page that scrolls as a whole.
+        PageScroll.VerticalScrollBarVisibility = narrow ? Avalonia.Controls.Primitives.ScrollBarVisibility.Auto
+                                                        : Avalonia.Controls.Primitives.ScrollBarVisibility.Disabled;
+        LeftScroll.VerticalScrollBarVisibility = narrow ? Avalonia.Controls.Primitives.ScrollBarVisibility.Disabled
+                                                        : Avalonia.Controls.Primitives.ScrollBarVisibility.Auto;
+        BodyGrid.ColumnDefinitions = narrow ? new ColumnDefinitions("*") : new ColumnDefinitions("350,18,*");
+        BodyGrid.RowDefinitions = narrow ? new RowDefinitions("Auto,Auto") : new RowDefinitions("*");
+        Grid.SetRow(ChatCard, narrow ? 1 : 0);
+        Grid.SetColumn(ChatCard, narrow ? 0 : 2);
+        ChatCard.Height = narrow ? 560 : double.NaN;
+        if (LeftScroll.Content is Control left)
+            left.Margin = narrow ? new Thickness(0) : new Thickness(0, 0, 8, 0);
+
+        // The power button's corner position depends on the card size.
+        if (_ringCompact)
+            Dispatcher.UIThread.Post(() => SetRingCompact(true), DispatcherPriority.Background);
+    }
 
     private void ApplySettingsToUi()
     {
@@ -137,7 +177,7 @@ public partial class MainWindow : Window
         TunCheckBox.Content = L("EnableTun");
         OwnVirtualAddressLabelText.Text = L("OwnVirtualAddress");
         AutoAddressHintText.Text = L("AutoAddressesHint");
-        TunHintText.Text = L("TunLinuxHint");
+        TunHintText.Text = L(_platform.TunHintKey);
         GamePortsLabelText.Text = L("GamePorts");
         RoomChatTitleText.Text = L("RoomChat");
         RoomChatSubtitleText.Text = L("PrivateParty");
@@ -155,19 +195,19 @@ public partial class MainWindow : Window
         if (_daemon.IsRunning)
             return;
         string previousServer = _settings.SignalingAddress;
-        var window = new SettingsWindow(_settings, _roomGrant?.NetworkId);
-        bool saved = await window.ShowDialog<bool>(this);
+        var view = new SettingsView(_settings, _roomGrant?.NetworkId, DialogLayer);
+        bool saved = await MessageOverlay.ShowContentAsync(DialogLayer, view, view.Completion);
         if (!saved)
         {
             ThemeManager.Apply(_settings.Theme); // Undo the live preview.
             return;
         }
 
-        window.ApplyTo(_settings);
+        view.ApplyTo(_settings);
         try { _settings.Save(); }
         catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or InvalidOperationException)
         {
-            await MessageDialog.ShowAsync(this, "Astro LAN", exception.Message);
+            await ShowMessageAsync("Astro LAN", exception.Message);
         }
         ThemeManager.Apply(_settings.Theme);
         if (!string.Equals(previousServer, _settings.SignalingAddress, StringComparison.OrdinalIgnoreCase))
@@ -234,7 +274,7 @@ public partial class MainWindow : Window
                 ? "The room request timed out while the signaling server was waking up. Wait a little, then try again."
                 : exception.Message;
             AppendLog($"Room request failed: {detail}", isError: true);
-            await MessageDialog.ShowAsync(this, "Astro LAN", detail);
+            await ShowMessageAsync("Astro LAN", detail);
         }
         finally
         {
@@ -296,9 +336,9 @@ public partial class MainWindow : Window
 
     private async Task CopyAsync(string? text, string message)
     {
-        if (string.IsNullOrEmpty(text) || Clipboard is null)
+        if (string.IsNullOrEmpty(text) || TopLevel.GetTopLevel(this)?.Clipboard is not { } clipboard)
             return;
-        await Clipboard.SetTextAsync(text);
+        await clipboard.SetTextAsync(text);
         AppendLog(message);
     }
 
@@ -355,7 +395,7 @@ public partial class MainWindow : Window
         string code = string.Concat((FriendCodeBox.Text ?? string.Empty).Where(static c => !char.IsWhiteSpace(c)));
         if (!code.StartsWith("ASTRO-", StringComparison.Ordinal) || code.Length is < 40 or > 4000)
         {
-            await MessageDialog.ShowAsync(this, "Astro LAN", L("InvalidInviteCode"));
+            await ShowMessageAsync("Astro LAN", L("InvalidInviteCode"));
             return;
         }
         if (_daemon.IsRunning)
@@ -417,6 +457,11 @@ public partial class MainWindow : Window
                 arguments.AddRange(["--avatar-file", avatarFile]);
             if (TunCheckBox.IsChecked == true)
             {
+                if (!await _platform.PrepareVirtualNetworkAsync(this))
+                {
+                    AppendLog("The virtual network was not allowed; the network did not start.", isError: true);
+                    return;
+                }
                 arguments.AddRange(["--tun-ip", "auto"]);
                 foreach (string port in (DiscoveryPortsBox.Text ?? string.Empty).Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
                 {
@@ -437,7 +482,7 @@ public partial class MainWindow : Window
         {
             SetRunning(false);
             AppendLog($"Start failed: {exception.Message}", isError: true);
-            await MessageDialog.ShowAsync(this, "Astro LAN", exception.Message);
+            await ShowMessageAsync("Astro LAN", exception.Message);
         }
     }
 
@@ -450,43 +495,9 @@ public partial class MainWindow : Window
         if (_tunPermissionMissing)
         {
             _tunPermissionMissing = false;
-            if (await GrantTunPermissionAsync())
+            if (await _platform.FixTunPermissionAsync(this))
                 await StartNetworkAsync();
         }
-    }
-
-    /// <summary>
-    /// The daemon needs CAP_NET_ADMIN for the TUN interface. install.sh and the .deb grant it; a build run from the
-    /// IDE (rebuilt each time) or a failed grant does not have it, so offer to grant it through polkit.
-    /// </summary>
-    private async Task<bool> GrantTunPermissionAsync()
-    {
-        string daemon = DaemonSession.DaemonPath;
-        string setcap = File.Exists("/usr/sbin/setcap") ? "/usr/sbin/setcap" : "/usr/bin/setcap";
-        string manual = $"sudo {setcap} cap_net_admin+ep \"{daemon}\"";
-        if (!await MessageDialog.AskAsync(this, "Astro LAN", L("TunPermissionAsk"), L("Yes"), L("No")))
-            return false;
-        try
-        {
-            var startInfo = new ProcessStartInfo("pkexec") { UseShellExecute = false };
-            startInfo.ArgumentList.Add(setcap);
-            startInfo.ArgumentList.Add("cap_net_admin+ep");
-            startInfo.ArgumentList.Add(daemon);
-            using Process process = Process.Start(startInfo) ?? throw new InvalidOperationException("pkexec did not start.");
-            await process.WaitForExitAsync();
-            if (process.ExitCode == 0)
-            {
-                AppendLog("Virtual network permission granted.");
-                return true;
-            }
-            AppendLog($"Granting the virtual network permission failed (pkexec exit code {process.ExitCode}).", isError: true);
-        }
-        catch (Exception exception) when (exception is System.ComponentModel.Win32Exception or InvalidOperationException)
-        {
-            AppendLog($"Could not run pkexec: {exception.Message}", isError: true);
-        }
-        await MessageDialog.ShowAsync(this, "Astro LAN", string.Format(CultureInfo.CurrentCulture, L("TunPermissionFailed"), manual));
-        return false;
     }
 
     private void SetRunning(bool running)
@@ -589,7 +600,7 @@ public partial class MainWindow : Window
         {
             if (payload.Length > 4096)
             {
-                await MessageDialog.ShowAsync(this, "Astro LAN", L("ChatMessageTooLong"));
+                await ShowMessageAsync("Astro LAN", L("ChatMessageTooLong"));
                 return;
             }
             await _daemon.SendLineAsync($"CHAT|{Convert.ToBase64String(payload)}");
@@ -686,46 +697,36 @@ public partial class MainWindow : Window
         try
         {
             using var request = new HttpRequestMessage(HttpMethod.Get, ReleasesApi);
-            request.Headers.UserAgent.ParseAdd("AstroLan-Linux/1.0");
+            request.Headers.UserAgent.ParseAdd(_platform.UserAgent);
             using HttpResponseMessage response = await Http.SendAsync(request);
             if (response.StatusCode == HttpStatusCode.NotFound)
             {
-                await MessageDialog.ShowAsync(this, L("UpdateTitle"), L("UpdateNoReleases"));
+                await ShowMessageAsync(L("UpdateTitle"), L("UpdateNoReleases"));
                 return;
             }
             response.EnsureSuccessStatusCode();
             GithubRelease? release = await response.Content.ReadFromJsonAsync<GithubRelease>();
-            Version current = typeof(MainWindow).Assembly.GetName().Version ?? new Version(0, 0, 0);
+            Version current = _platform.AppVersion;
             string currentText = $"{current.Major}.{current.Minor}.{current.Build}";
-            if (release is null || !HasLinuxPackage(release) || !Version.TryParse(release.TagName.TrimStart('v', 'V').Split('-', 2)[0], out Version? latest) ||
+            if (release is null || release.Assets?.Any(asset => _platform.IsOwnPackage(asset.Name)) != true || !Version.TryParse(release.TagName.TrimStart('v', 'V').Split('-', 2)[0], out Version? latest) ||
                 latest <= new Version(current.Major, current.Minor, Math.Max(0, current.Build)))
             {
-                await MessageDialog.ShowAsync(this, L("UpdateTitle"), string.Format(CultureInfo.CurrentCulture, L("UpdateUpToDate"), currentText));
+                await ShowMessageAsync(L("UpdateTitle"), string.Format(CultureInfo.CurrentCulture, L("UpdateUpToDate"), currentText));
                 return;
             }
-            if (await MessageDialog.AskAsync(this, L("UpdateTitle"),
+            if (await AskAsync(L("UpdateTitle"),
                     string.Format(CultureInfo.CurrentCulture, L("UpdateAvailableLinux"), latest, currentText), L("Yes"), L("No")))
-                Process.Start(new ProcessStartInfo("xdg-open", ReleasesPage) { UseShellExecute = false });
+                _platform.OpenUrl(ReleasesPage);
         }
         catch (Exception exception) when (exception is HttpRequestException or OperationCanceledException or System.Text.Json.JsonException
                                               or System.ComponentModel.Win32Exception)
         {
-            await MessageDialog.ShowAsync(this, L("UpdateTitle"), string.Format(CultureInfo.CurrentCulture, L("UpdateFailed"), exception.Message));
+            await ShowMessageAsync(L("UpdateTitle"), string.Format(CultureInfo.CurrentCulture, L("UpdateFailed"), exception.Message));
         }
         finally
         {
             CheckUpdatesButton.Content = L("CheckUpdates");
             CheckUpdatesButton.IsEnabled = true;
         }
-    }
-
-    private async void Window_Closing(object? sender, WindowClosingEventArgs e)
-    {
-        if (_allowClose || !_daemon.IsRunning)
-            return;
-        e.Cancel = true;
-        await _daemon.StopAsync();
-        _allowClose = true;
-        Close();
     }
 }

@@ -1,13 +1,13 @@
-<Window xmlns="https://github.com/avaloniaui"
-        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-        xmlns:local="using:AstroLan.Linux.UI"
-        x:Class="AstroLan.Linux.UI.MainWindow"
-        Title="Astro LAN" Width="1120" Height="790" MinWidth="940" MinHeight="660"
-        WindowStartupLocation="CenterScreen"
-        Icon="avares://astrolan/Assets/astro-symbol.png">
-    <Grid RowDefinitions="Auto,*,Auto" Margin="26,18,26,16">
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:local="using:AstroLan.App"
+             x:Class="AstroLan.App.MainView"
+             Background="{DynamicResource WindowBackground}">
+  <Panel>
+    <!-- Wide screens: two columns. Phones (narrow): one column, the whole page scrolls (see UpdateLayoutMode). -->
+    <Grid x:Name="RootGrid" RowDefinitions="Auto,*,Auto" Margin="26,18,26,16">
         <!-- Header -->
-        <Grid Grid.Row="0" ColumnDefinitions="Auto,*,Auto" Margin="0,0,0,18">
+        <Grid Grid.Row="0" x:Name="HeaderGrid" ColumnDefinitions="Auto,*,Auto" RowDefinitions="Auto,Auto" Margin="0,0,0,18">
             <Border Grid.Column="0" Width="44" Height="44" CornerRadius="22" ClipToBounds="True" Margin="0,0,12,0"
                     Background="{DynamicResource AvatarBackground}">
                 <Panel>
@@ -21,7 +21,8 @@
                 <TextBlock x:Name="NetworkSubtitleText" Text="Your private gaming network" Classes="muted" />
                 <TextBlock x:Name="OwnNicknameText" Text="Player" FontSize="11" Foreground="{DynamicResource AccentSoftText}" />
             </StackPanel>
-            <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="10" VerticalAlignment="Center">
+            <!-- Wraps to a second line on a phone. -->
+            <WrapPanel Grid.Column="2" x:Name="HeaderButtons" Orientation="Horizontal" ItemSpacing="10" LineSpacing="8" VerticalAlignment="Center">
                 <Button x:Name="CheckUpdatesButton" Classes="secondary" Content="Check updates" Click="CheckUpdatesButton_Click" />
                 <Button x:Name="SettingsButton" Classes="secondary" Content="Settings" Click="SettingsButton_Click" />
                 <Border Background="{DynamicResource StatusPillBackground}" CornerRadius="16" Padding="13,8">
@@ -30,12 +31,13 @@
                         <TextBlock x:Name="StatusText" Text="Offline" FontSize="12" VerticalAlignment="Center" />
                     </StackPanel>
                 </Border>
-            </StackPanel>
+            </WrapPanel>
         </Grid>
 
-        <Grid Grid.Row="1" ColumnDefinitions="350,18,*">
+        <ScrollViewer Grid.Row="1" x:Name="PageScroll" VerticalScrollBarVisibility="Disabled">
+        <Grid x:Name="BodyGrid" ColumnDefinitions="350,18,*">
             <!-- Left column -->
-            <ScrollViewer Grid.Column="0" VerticalScrollBarVisibility="Auto">
+            <ScrollViewer Grid.Column="0" x:Name="LeftScroll" VerticalScrollBarVisibility="Auto">
                 <StackPanel Margin="0,0,8,0">
                     <!-- Connection ring with the power button on top -->
                     <Border Classes="card">
@@ -184,7 +186,7 @@
             </ScrollViewer>
 
             <!-- Right column: chat -->
-            <Border Grid.Column="2" Classes="card" Margin="0">
+            <Border Grid.Column="2" x:Name="ChatCard" Classes="card" Margin="0">
                 <Grid RowDefinitions="Auto,Auto,*,Auto,Auto">
                     <Grid ColumnDefinitions="Auto,*,Auto" Margin="0,0,0,12">
                         <Border Width="38" Height="38" CornerRadius="19" Background="{DynamicResource IconBadgeBackground}" Margin="0,0,11,0">
@@ -193,7 +195,7 @@
                         </Border>
                         <StackPanel Grid.Column="1" VerticalAlignment="Center">
                             <TextBlock x:Name="RoomChatTitleText" FontSize="16" FontWeight="SemiBold" />
-                            <TextBlock x:Name="RoomChatSubtitleText" Classes="muted" />
+                            <TextBlock x:Name="RoomChatSubtitleText" Classes="muted" TextTrimming="CharacterEllipsis" />
                         </StackPanel>
                         <Border Grid.Column="2" Background="{DynamicResource BadgeBackground}" CornerRadius="12" Padding="10,6" VerticalAlignment="Center">
                             <TextBlock x:Name="ChatBadgeText" FontSize="9" FontWeight="SemiBold" Foreground="{DynamicResource AccentSoftText}" />
@@ -259,7 +261,12 @@
                 </Grid>
             </Border>
         </Grid>
+        </ScrollViewer>
 
-        <TextBlock Grid.Row="2" x:Name="FooterText" Classes="muted" FontSize="10" Margin="0,12,0,0" />
+        <TextBlock Grid.Row="2" x:Name="FooterText" Classes="muted" FontSize="10" Margin="0,12,0,0" TextWrapping="Wrap" />
     </Grid>
-</Window>
+
+    <!-- Dialogs and settings are drawn over the page (Android has no separate windows). -->
+    <Grid x:Name="DialogLayer" IsVisible="False" Background="#99000000" />
+  </Panel>
+</UserControl>

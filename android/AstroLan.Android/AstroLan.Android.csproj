@@ -1,0 +1,44 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- Astro LAN for Android: the shared Avalonia UI, the daemon running inside the app, and VpnService for the
+       virtual network. -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0-android</TargetFramework>
+    <SupportedOSPlatformVersion>26</SupportedOSPlatformVersion>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <LangVersion>14.0</LangVersion>
+    <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+    <RootNamespace>AstroLan.Android</RootNamespace>
+    <AssemblyName>AstroLan.Android</AssemblyName>
+    <ApplicationId>com.arbitax.astrolan</ApplicationId>
+    <ApplicationTitle>Astro LAN</ApplicationTitle>
+    <Version>0.1.4</Version>
+    <ApplicationDisplayVersion>$(Version)</ApplicationDisplayVersion>
+    <ApplicationVersion>1</ApplicationVersion>
+    <AndroidPackageFormat>apk</AndroidPackageFormat>
+    <!-- The daemon is an executable on the desktop; here it is loaded as a library and its entry point called. -->
+    <ValidateExecutableReferencesMatchSelfContained>false</ValidateExecutableReferencesMatchSelfContained>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Avalonia.Android" Version="12.2.1" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\..\src\AstroLan.App\AstroLan.App.csproj" />
+    <!-- The daemon runs inside the app (Android gives one app no second process with network rights). Every
+         assembly it needs is listed, because transitive project references are disabled (Directory.Build.props). -->
+    <!-- Built as plain net10.0 like the libraries: the app's Android runtime identifier must not flow into it. -->
+    <ProjectReference Include="..\..\src\AstroLan.Daemon\AstroLan.Daemon.csproj" UndefineProperties="RuntimeIdentifier;SelfContained" />
+    <ProjectReference Include="..\..\src\AstroLan.Core\AstroLan.Core.csproj" />
+    <ProjectReference Include="..\..\src\AstroLan.Signaling\AstroLan.Signaling.csproj" />
+    <ProjectReference Include="..\..\src\AstroLan.Transport\AstroLan.Transport.csproj" />
+    <ProjectReference Include="..\..\src\AstroLan.Tun\AstroLan.Tun.csproj" />
+    <!-- Its entry point is called through reflection. -->
+    <TrimmerRootAssembly Include="AstroLan.Daemon" RootMode="All" />
+  </ItemGroup>
+
+  <!-- Resources/mipmap/astrolan.png: the app icon (a copy of src/AstroLan.UI/Assets/astro-symbol.png; Android resource
+       names may not contain "-"). -->
+</Project>

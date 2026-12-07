@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+  <!-- Dark window behind the Avalonia view, the same colour as the app, so starting does not flash white. -->
+  <style name="AstroTheme" parent="@style/Theme.AppCompat.NoActionBar">
+    <item name="windowActionBar">false</item>
+    <item name="windowNoTitle">true</item>
+    <item name="android:windowBackground">@color/astro_background</item>
+    <item name="android:statusBarColor">@color/astro_background</item>
+    <item name="android:navigationBarColor">@color/astro_background</item>
+  </style>
+  <color name="astro_background">#0B1020</color>
+</resources>

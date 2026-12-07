@@ -44,6 +44,7 @@ internal static class Localization
             ["Copy"] = ("Copy", "Копіювати"),
             ["EnableTun"] = ("Enable virtual network (TUN)", "Увімкнути віртуальну мережу (TUN)"),
             ["TunLinuxHint"] = ("Installed with the .deb package or install.sh, Astro LAN creates the network interface without root.", "Після встановлення з пакета .deb або через install.sh мережевий інтерфейс створюється без root."),
+            ["TunAndroidHint"] = ("Android asks once to allow Astro LAN as a VPN. Only the 10.77.x.x network goes through it, the rest of your internet does not.", "Android один раз попросить дозволити Astro LAN як VPN. Через нього йде лише мережа 10.77.x.x, решта інтернету — ні."),
             ["TunPermissionAsk"] = ("The virtual network needs a one-time permission (CAP_NET_ADMIN) for the network component. Grant it now? Your password will be asked.", "Віртуальній мережі потрібен одноразовий дозвіл (CAP_NET_ADMIN) для мережевого компонента. Надати його зараз? Система попросить пароль."),
             ["TunPermissionFailed"] = ("The permission was not granted. To grant it manually, run:\n{0}", "Дозвіл не надано. Щоб надати його вручну, виконайте:\n{0}"),
             ["UpdateAvailableLinux"] = ("Astro LAN {0} is available (current: {1}). Open the download page?", "Доступна версія Astro LAN {0} (поточна: {1}). Відкрити сторінку завантаження?"),

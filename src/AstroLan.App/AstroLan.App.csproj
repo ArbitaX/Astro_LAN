@@ -1,0 +1,33 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- The Avalonia user interface shared by the Linux desktop app and the Android app. -->
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <LangVersion>14.0</LangVersion>
+    <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+    <RootNamespace>AstroLan.App</RootNamespace>
+    <AvaloniaUseCompiledBindingsByDefault>true</AvaloniaUseCompiledBindingsByDefault>
+    <!-- The views are created in code with their settings, never loaded by URI, so they need no parameterless constructor. -->
+    <NoWarn>$(NoWarn);AVLN3001</NoWarn>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Avalonia" Version="12.2.1" />
+    <PackageReference Include="Avalonia.Fonts.Inter" Version="12.2.1" />
+    <PackageReference Include="Avalonia.Themes.Fluent" Version="12.2.1" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <!-- Shared with the Windows app: same settings file format and translations. -->
+    <Compile Include="..\AstroLan.UI\AppSettings.cs" Link="Shared\AppSettings.cs" />
+    <Compile Include="..\AstroLan.UI\Localization.cs" Link="Shared\Localization.cs" />
+    <ProjectReference Include="..\AstroLan.Core\AstroLan.Core.csproj" />
+    <AvaloniaResource Include="..\AstroLan.UI\Assets\astro-symbol.png" Link="Assets\astro-symbol.png" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="astrolan" />
+    <InternalsVisibleTo Include="AstroLan.Android" />
+  </ItemGroup>
+</Project>
