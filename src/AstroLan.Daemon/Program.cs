@@ -156,6 +156,7 @@ try
     ipv6Hub.Start(shutdown.Token);
     var profiles = new ProfileExchange(options.Nickname, avatarBase64,
         (peerId, nickname, avatar) => PrintPeerProfile(peerId, nickname, avatar));
+    var latency = new LatencyProbe((peerId, milliseconds) => Console.WriteLine($"Peer ping: {peerId}|{milliseconds}"));
     peerCoordinator = new PeerConnectionCoordinator(
         options.PeerId,
         options.NetworkId,
@@ -172,7 +173,10 @@ try
         shutdown.Token,
         (peerId, payload) =>
         {
-            if (ProfileExchange.IsProfileMessage(payload.Span))
+            if (LatencyProbe.IsProbeMessage(payload.Span))
+                latency.Receive(peerId, payload.Span,
+                    (target, message) => peerCoordinator!.SendApplicationMessageToAsync(target, message, shutdown.Token));
+            else if (ProfileExchange.IsProfileMessage(payload.Span))
                 profiles.Receive(peerId, payload.Span);
             else
                 PrintChatMessage(peerId, payload);
@@ -188,6 +192,7 @@ try
         : null;
     // Console.In.ReadLineAsync blocks synchronously on redirected stdin, so it must not run on the startup path.
     chatInputTask = Task.Run(() => ListenForChatAsync(coordinator, addInvite, shutdown.Token));
+    _ = latency.RunAsync(message => coordinator.SendApplicationMessageAsync(message, shutdown.Token), shutdown.Token);
 
     if (options.Direct)
     {
