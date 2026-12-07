@@ -1,4 +1,4 @@
-name: Build and publish Windows release
+name: Build and publish release (Windows, Linux, Android)
 
 on:
   push:
@@ -77,3 +77,46 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: gh release upload "$GITHUB_REF_NAME" out/astrolan_*_linux-x64.tar.gz --clobber
+
+  android:
+    needs: release
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.0.x
+      - uses: actions/setup-java@v4
+        with:
+          distribution: microsoft
+          java-version: '21'
+      - name: Install the .NET Android workload
+        run: dotnet workload install android
+      - name: Restore the signing key
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+        run: |
+          if [ -z "$ANDROID_KEYSTORE_BASE64" ]; then
+            echo "::error::Secret ANDROID_KEYSTORE_BASE64 is not set; the APK must be signed with the permanent key."
+            exit 1
+          fi
+          echo "$ANDROID_KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/astrolan-release.keystore"
+      - name: Build the signed APK
+        env:
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+        run: |
+          version="${GITHUB_REF_NAME#v}"; version="${version%%-*}"
+          IFS=. read -r major minor patch <<< "$version"
+          # Android refuses an update whose versionCode is not higher than the installed one.
+          code=$(( major * 10000 + minor * 100 + patch ))
+          dotnet publish android/AstroLan.Android/AstroLan.Android.csproj -c Release -f net10.0-android -o out \
+            -p:Version="$version" -p:ApplicationVersion="$code" \
+            -p:AndroidKeyStore=true -p:AndroidSigningKeyStore="$RUNNER_TEMP/astrolan-release.keystore" \
+            -p:AndroidSigningKeyAlias=astrolan \
+            -p:AndroidSigningStorePass=env:ANDROID_KEYSTORE_PASSWORD -p:AndroidSigningKeyPass=env:ANDROID_KEYSTORE_PASSWORD
+          cp out/com.arbitax.astrolan-Signed.apk "AstroLAN-$version-android.apk"
+          sha256sum "AstroLAN-$version-android.apk" | cut -d' ' -f1 | tr -d '\n' > "AstroLAN-$version-android.apk.sha256"
+      - name: Attach the APK to the release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: gh release upload "$GITHUB_REF_NAME" AstroLAN-*-android.apk AstroLAN-*-android.apk.sha256 --clobber
