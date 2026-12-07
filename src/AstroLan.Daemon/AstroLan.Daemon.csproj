@@ -8,6 +8,7 @@
     <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
   </PropertyGroup>
   <ItemGroup>
+    <ProjectReference Include="..\AstroLan.Core\AstroLan.Core.csproj" />
     <ProjectReference Include="..\AstroLan.Signaling\AstroLan.Signaling.csproj" />
     <ProjectReference Include="..\AstroLan.Transport\AstroLan.Transport.csproj" />
     <ProjectReference Include="..\AstroLan.Tun\AstroLan.Tun.csproj" />

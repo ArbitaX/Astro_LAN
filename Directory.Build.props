@@ -1,0 +1,8 @@
+<Project>
+  <PropertyGroup>
+    <!-- Every project lists its own project references. Transitive ones would be read from obj/project.assets.json,
+         where Rider on distributions with a symlinked /home (Bazzite, Fedora Atomic: /home -> /var/home) writes
+         broken relative paths, failing the build with MSB3202 "../../../../../../var/home/.../*.csproj was not found". -->
+    <DisableTransitiveProjectReferences>true</DisableTransitiveProjectReferences>
+  </PropertyGroup>
+</Project>
