@@ -24,6 +24,8 @@
     <Compile Include="..\AstroLan.UI\Localization.cs" Link="Shared\Localization.cs" />
     <ProjectReference Include="..\AstroLan.Core\AstroLan.Core.csproj" />
     <AvaloniaResource Include="..\AstroLan.UI\Assets\astro-symbol.png" Link="Assets\astro-symbol.png" />
+    <!-- Same Comfortaa files as the Windows app (SIL Open Font License 1.1). -->
+    <AvaloniaResource Include="..\AstroLan.UI\Assets\Fonts\*.ttf" Link="Assets\Fonts\%(Filename)%(Extension)" />
   </ItemGroup>
 
   <ItemGroup>

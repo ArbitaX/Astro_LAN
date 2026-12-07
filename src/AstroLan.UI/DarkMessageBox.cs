@@ -32,6 +32,7 @@ internal static class DarkMessageBox
             Opacity = 0
         };
         TextOptions.SetTextFormattingMode(window, TextFormattingMode.Display);
+        window.FontFamily = (FontFamily)Application.Current.FindResource("AppFont");
         if (owner is { IsLoaded: true })
             window.Owner = owner;
 

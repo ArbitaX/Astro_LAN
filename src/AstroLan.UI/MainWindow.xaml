@@ -6,7 +6,8 @@
         WindowStyle="None" ResizeMode="CanResize"
         WindowStartupLocation="CenterScreen" Background="{DynamicResource WindowBackground}"
         Foreground="{DynamicResource PrimaryText}" Icon="pack://application:,,,/Assets/astro-lan.ico" Closing="Window_Closing"
-        TextOptions.TextFormattingMode="Display" TextOptions.TextRenderingMode="ClearType">
+        TextOptions.TextFormattingMode="Display" TextOptions.TextRenderingMode="ClearType"
+        FontFamily="{StaticResource AppFont}">
     <shell:WindowChrome.WindowChrome>
         <shell:WindowChrome CaptionHeight="38" ResizeBorderThickness="6" CornerRadius="8"
                             GlassFrameThickness="0" UseAeroCaptionButtons="False" />

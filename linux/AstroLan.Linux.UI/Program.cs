@@ -1,5 +1,6 @@
 using AvaloniaApp = AstroLan.App.App;
 using Avalonia;
+using AstroLan.App;
 
 namespace AstroLan.Linux.UI;
 
@@ -16,6 +17,6 @@ internal static class Program
     public static AppBuilder BuildAvaloniaApp() =>
         AppBuilder.Configure<AvaloniaApp>()
             .UsePlatformDetect()
-            .WithInterFont()
+            .WithComfortaaFont()
             .LogToTrace();
 }

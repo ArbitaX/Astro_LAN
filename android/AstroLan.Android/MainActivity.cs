@@ -6,6 +6,7 @@ using Android.OS;
 using Android.Runtime;
 using Android.Views;
 using Avalonia;
+using AstroLan.App;
 using Avalonia.Android;
 using AvaloniaApp = AstroLan.App.App;
 
@@ -22,7 +23,7 @@ public sealed class AndroidApp : AvaloniaAndroidApplication<AvaloniaApp>
         base.OnCreate();
     }
 
-    protected override AppBuilder CustomizeAppBuilder(AppBuilder builder) => base.CustomizeAppBuilder(builder).WithInterFont();
+    protected override AppBuilder CustomizeAppBuilder(AppBuilder builder) => base.CustomizeAppBuilder(builder).WithComfortaaFont();
 }
 
 [Activity(Label = "Astro LAN", Theme = "@style/AstroTheme", Icon = "@mipmap/astrolan", MainLauncher = true,

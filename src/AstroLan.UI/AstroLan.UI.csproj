@@ -19,6 +19,9 @@
     <ProjectReference Include="..\AstroLan.Core\AstroLan.Core.csproj" />
     <Resource Include="Assets\astro-lan.ico" />
     <Resource Include="Assets\astro-symbol.png" />
+    <!-- Comfortaa (SIL Open Font License 1.1, see Assets\Fonts\Comfortaa-OFL.txt), embedded so no install is needed. -->
+    <Resource Include="Assets\Fonts\*.ttf" />
+    <None Include="Assets\Fonts\Comfortaa-OFL.txt" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
     <None Include="..\AstroLan.Tun\runtimes\win-x64\native\wintun.dll" Condition="Exists('..\AstroLan.Tun\runtimes\win-x64\native\wintun.dll')">
       <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
       <CopyToPublishDirectory>PreserveNewest</CopyToPublishDirectory>
