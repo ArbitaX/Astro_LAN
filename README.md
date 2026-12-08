@@ -1,16 +1,19 @@
 # Astro LAN
 
-Make your virtual LAN: play LAN games with friends over the internet, on Windows and Linux together.
+Make your virtual LAN: play LAN games with friends over the internet, on Windows, Linux and Android together.
+
+What changed in each version: [CHANGELOG.md](CHANGELOG.md) (also shown on each [release](https://github.com/ArbitaX/Astro_LAN/releases)).
 
 ## Features
 
 - **Invite codes, no server needed:** one player creates an invite code, the friend pastes it and sends back a reply code. Rooms with a login and password work through the signaling server.
 - **Encrypted peer-to-peer:** every peer has its own identity key; traffic and chat go directly between players, encrypted with ChaCha20-Poly1305.
-- **Virtual network (TUN):** each player gets a stable `10.77.x.x` address, and broadcasts on the game discovery ports you list reach the other players.
+- **Virtual network (TUN):** each player gets a stable `10.77.x.x` address, and broadcasts on the game discovery ports you list reach the other players. On Android it is a VPN that carries only `10.77.0.0/16`.
+- **Through NATs:** candidates are raced in parallel (local addresses, STUN), and a friend whose NAT gives every destination its own port (mobile networks) is reached at the address its packets really come from. Two such NATs on both sides still need a relay, which Astro LAN does not have yet.
 - **Room chat and profiles:** nicknames and avatars are shared over the encrypted session.
 - **Lobby size and ping** beside the connection ring: the average round trip to the connected players, measured every few seconds.
-- **Updates:** Windows installs them from the *Check updates* button; Linux opens the download page.
-- **Ukrainian and English**, dark and light themes.
+- **Updates:** *Check updates* installs them on Windows; on Android it downloads the APK and opens the system installer; Linux opens the download page.
+- **Appearance:** Ukrainian and English, dark and light themes; on Linux and Android also your own wallpaper and accent, background and card colours.
 
 ## Install
 
@@ -32,13 +35,17 @@ Make your virtual LAN: play LAN games with friends over the internet, on Windows
   ```
 
   It installs for your user only (`~/.local/share/astrolan`): no `rpm-ostree`, no reboot. A menu entry appears in GNOME/KDE, and it asks once for your password to allow the virtual network. Remove it with `./uninstall.sh`.
+- **Android 8+ (arm64 or x86_64):** download `AstroLAN-<version>-android.apk` from [Releases](https://github.com/ArbitaX/Astro_LAN/releases/latest), open it and allow installing from that app. Android asks once to allow Astro LAN as a VPN when you turn on the virtual network. Later updates install from the app's *Check updates* button. Releases are signed with one permanent key; a test build signed with another key must be uninstalled once first.
 
 ## Project layout
 
 - `src/` — shared core (crypto, UDP transport, daemon, TUN: Wintun on Windows, `/dev/net/tun` on Linux) and the Windows WPF app.
-- `linux/AstroLan.Linux.UI` — the Linux desktop app (Avalonia). It shares settings and translations with the Windows app.
+- `src/AstroLan.App` — the Avalonia interface shared by the Linux and Android apps (main view, settings, dialogs, themes). Platform differences go through `IAppPlatform`.
+- `linux/AstroLan.Linux.UI` — the Linux desktop app: a window around `AstroLan.App`, the daemon as a separate process, `pkexec` for `CAP_NET_ADMIN`. It shares settings and translations with the Windows app.
+- `android/AstroLan.Android` — the Android app: the daemon runs inside the app, the virtual network is a `VpnService` interface, updates go through the system installer.
 - `linux/packaging` — `.deb` build script, desktop entry and post-install script.
 - `Directory.Build.props` — every project lists its own project references (see *Linux development* below).
+- `CHANGELOG.md` — changes per version; the release workflow takes each release's notes from it.
 - `tests/linux` — end-to-end Linux tests run by GitHub Actions (two daemons in network namespaces connect with invite codes and ping each other over TUN).
 
 ## Current runnable pieces
@@ -77,6 +84,21 @@ Open `Astro LAN.slnx` in Rider and run the `AstroLan.Linux.UI` configuration. Th
 - **Dock icon:** GNOME and KDE take it from a `.desktop` file that matches the window class `astrolan`. A copy that is not installed registers a hidden `~/.local/share/applications/astrolan-local.desktop` for itself and removes it once the app is installed.
 - **Bazzite, Fedora Atomic and other systems where `/home` is a link to `/var/home`:** Rider opens the solution under `/home`, while a terminal resolves `/var/home`. Mixing the two in one working copy breaks Rider's build (`MSB3202 ../../../../../../var/home/...csproj was not found`, or `CS0006 ref/*.dll could not be found`). Build in Rider, or publish from a terminal into a separate output directory. `Directory.Build.props` disables transitive project references, so the broken paths Rider may write into `obj/project.assets.json` are not used.
 - The Windows app (`AstroLan.UI`, WPF) also builds on Linux (`EnableWindowsTargeting`), but runs only on Windows.
+
+## Android development
+
+Needs JDK 17, the Android SDK (platform 36, build-tools) and the .NET workload: `dotnet workload install android`. Build a
+test APK (signed with the local debug key) with:
+
+```bash
+dotnet publish android/AstroLan.Android/AstroLan.Android.csproj -c Release -f net10.0-android \
+  -p:AndroidSdkDirectory=$HOME/Android/Sdk -p:JavaSdkDirectory=<jdk-17>
+```
+
+A Release build embeds the app's code in the APK; a Debug build expects the IDE to deploy it, so its APK cannot be
+installed by hand. On Xiaomi phones, `adb install` also needs *Install via USB* in the developer options. An Android
+emulator on Linux may need `-gpu host` to start. The release workflow signs the APK with the permanent key from the
+`ANDROID_KEYSTORE_BASE64` / `ANDROID_KEYSTORE_PASSWORD` repository secrets.
 
 ## Local signaling check
 
