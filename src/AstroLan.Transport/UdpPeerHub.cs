@@ -15,6 +15,9 @@ public sealed class UdpPeerHub : IAsyncDisposable
     private readonly Socket _socket;
     private readonly ConcurrentDictionary<IPEndPoint, UdpPeerSession> _sessions = new();
     private readonly CancellationTokenSource _shutdown = new();
+    private const int UnknownOffersPerSecond = 20;
+    private long _unknownOfferWindowStart;
+    private int _unknownOffersInWindow;
     private CancellationTokenRegistration _lifetimeRegistration;
     private Task? _receiveTask;
     private int _started;
@@ -30,6 +33,14 @@ public sealed class UdpPeerHub : IAsyncDisposable
     }
 
     public int SessionCount => _sessions.Count;
+
+    /// <summary>
+    /// Called with a handshake offer that came from an address no session is registered for: the remote side's NAT
+    /// gave its packets an address it could not announce (a peer-reflexive candidate, as in ICE). The receiver may add
+    /// that address as a candidate; the session it then creates still verifies the offer's signature. Rate-limited, and
+    /// called on the receive loop, so it must return quickly.
+    /// </summary>
+    public Action<IPEndPoint, ReadOnlyMemory<byte>>? UnknownOfferReceived { get; set; }
 
     public UdpPeerSession CreateSession(
         IPEndPoint remoteEndpoint,
@@ -110,9 +121,16 @@ public sealed class UdpPeerHub : IAsyncDisposable
                     continue;
                 }
 
-                if (result.RemoteEndPoint is not IPEndPoint remote ||
-                    !_sessions.TryGetValue(remote, out UdpPeerSession? session))
+                if (result.RemoteEndPoint is not IPEndPoint remote)
                     continue;
+                if (!_sessions.TryGetValue(remote, out UdpPeerSession? session))
+                {
+                    ReadOnlyMemory<byte> datagram = receiveBuffer.AsMemory(0, result.ReceivedBytes);
+                    if (UnknownOfferReceived is { } onUnknownOffer && UdpPeerSession.IsHandshakeOffer(datagram.Span) &&
+                        TakeUnknownOfferSlot())
+                        onUnknownOffer(remote, datagram.ToArray()); // A copy: the buffer is reused for the next datagram.
+                    continue;
+                }
                 await session.ProcessDatagramAsync(
                     receiveBuffer.AsMemory(0, result.ReceivedBytes), remote, cancellationToken).ConfigureAwait(false);
             }
@@ -129,6 +147,18 @@ public sealed class UdpPeerHub : IAsyncDisposable
         {
             Array.Clear(receiveBuffer);
         }
+    }
+
+    /// <summary>Allows at most <see cref="UnknownOffersPerSecond"/> unknown-address offers per second.</summary>
+    private bool TakeUnknownOfferSlot()
+    {
+        long now = Environment.TickCount64;
+        if (now - _unknownOfferWindowStart >= 1000)
+        {
+            _unknownOfferWindowStart = now;
+            _unknownOffersInWindow = 0;
+        }
+        return ++_unknownOffersInWindow <= UnknownOffersPerSecond;
     }
 
     public async ValueTask DisposeAsync()

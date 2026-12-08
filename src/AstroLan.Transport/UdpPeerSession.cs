@@ -359,7 +359,7 @@ public sealed class UdpPeerSession : IAsyncDisposable
         }
     }
 
-    private static bool IsHandshakeOffer(ReadOnlySpan<byte> datagram) =>
+    internal static bool IsHandshakeOffer(ReadOnlySpan<byte> datagram) =>
         datagram.Length >= 4 && datagram[0] == 0x41 && datagram[1] == 0x4C && datagram[2] == 1 && datagram[3] == 1;
 
     private bool TryAcceptHandshakeOffer(ReadOnlySpan<byte> encoded)

@@ -64,6 +64,33 @@ public sealed class PeerConnectionCoordinator : IAsyncDisposable
         _onApplicationMessage = onApplicationMessage;
         _trustNewRoomMembers = trustNewRoomMembers;
         _autoVirtualAddresses = autoVirtualAddresses;
+        foreach (UdpPeerHub hub in hubs.Values)
+            hub.UnknownOfferReceived = OnUnknownOffer;
+    }
+
+    /// <summary>
+    /// A known peer's offer arrived from an address it did not announce: its NAT (often a mobile network) gives every
+    /// destination its own port, so its announced addresses are useless to us, but this one reaches it. Try it as a
+    /// candidate. Only peers whose identity is already pinned are considered, and the session verifies the signature.
+    /// </summary>
+    private void OnUnknownOffer(IPEndPoint source, ReadOnlyMemory<byte> datagram)
+    {
+        const int MaximumCandidates = 32;
+        if (!PeerHandshakeOfferCodec.TryDecode(datagram.Span, out PeerHandshakeOffer? offer) || offer is null ||
+            offer.ReceiverPeerId != _localPeerId || !_peers.TryGetValue(offer.SenderPeerId, out PeerState? state))
+            return;
+        lock (state.Gate)
+        {
+            if (state.Disposed || state.Connected || state.PublicKey is null ||
+                !CryptographicOperations.FixedTimeEquals(state.PublicKey, offer.IdentityPublicKey.Span) ||
+                state.Candidates.Contains(source) || state.Candidates.Count >= MaximumCandidates)
+                return;
+            state.Candidates.Add(source);
+            _log($"Peer {offer.SenderPeerId} reached us from {source}, an address it did not announce; trying it.");
+            StartWorkerIfNeeded(offer.SenderPeerId, state);
+            if (state.WorkerRunning)
+                state.CandidateSignal.Release();
+        }
     }
 
     /// <summary>Raised (on a worker thread) each time an encrypted session with a peer is established.</summary>
