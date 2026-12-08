@@ -151,7 +151,10 @@ public sealed class UdpPeerSession : IAsyncDisposable
                 if (sent != offer.Length)
                     throw new SocketException((int)SocketError.MessageSize);
 
+                // Sending can use up the last of the time; a negative delay would throw, so let the check above report the timeout.
                 TimeSpan remaining = timeout - stopwatch.Elapsed;
+                if (remaining <= TimeSpan.Zero)
+                    continue;
                 await Task.Delay(remaining < HandshakeRetryInterval ? remaining : HandshakeRetryInterval,
                     cancellationToken).ConfigureAwait(false);
             }
