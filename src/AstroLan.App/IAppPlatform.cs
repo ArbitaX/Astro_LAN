@@ -25,6 +25,15 @@ public interface IAppPlatform
 
     void OpenUrl(string url);
 
+    /// <summary>Whether the app downloads and installs updates itself (Android); otherwise it opens the release page.</summary>
+    bool CanInstallUpdates { get; }
+
+    /// <summary>
+    /// Downloads this release's package and starts installing it. False when this release has no package for it, so
+    /// the release page is opened instead; errors are shown to the user and count as handled.
+    /// </summary>
+    Task<bool> InstallUpdateAsync(IAppHost host, IReadOnlyList<UpdateAsset> assets, Version version);
+
     /// <summary>Before a start with the virtual network. Android asks the user to allow the VPN; false cancels the start.</summary>
     Task<bool> PrepareVirtualNetworkAsync(IAppHost host);
 
@@ -34,6 +43,9 @@ public interface IAppPlatform
     /// <summary>After such an error: try to grant the permission (Linux: pkexec). True starts the network again.</summary>
     Task<bool> FixTunPermissionAsync(IAppHost host);
 }
+
+/// <summary>A file attached to a GitHub release.</summary>
+public sealed record UpdateAsset(string Name, string DownloadUrl);
 
 /// <summary>What the main view offers to the platform code.</summary>
 public interface IAppHost

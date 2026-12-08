@@ -16,7 +16,7 @@ public partial class App : Application
     {
         Platform.OnAppStarted();
         AppSettings settings = AppSettings.Load();
-        ThemeManager.Apply(settings.Theme);
+        ThemeManager.Apply(settings);
         var view = new MainView(settings, Platform);
         if (ApplicationLifetime is IClassicDesktopStyleApplicationLifetime desktop)
             desktop.MainWindow = new MainWindow(view);

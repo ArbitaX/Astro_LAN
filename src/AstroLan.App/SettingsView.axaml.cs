@@ -12,12 +12,33 @@ public partial class SettingsView : UserControl
 {
     private readonly TaskCompletionSource<bool> _completion = new();
     private readonly Panel _dialogLayer;
+    private readonly AppSettings _original;
+    private readonly Action<AppSettings, Bitmap?> _preview;
     private string? _avatarPngBase64;
+    // Wallpaper: a newly chosen image (saved only on Save), or removal of the current one.
+    private Bitmap? _newWallpaper;
+    private bool _wallpaperRemoved;
+    private ColorChoice? _accentChoice;
+    private ColorChoice? _backgroundChoice;
+    private ColorChoice? _panelChoice;
 
-    internal SettingsView(AppSettings settings, string? networkId, Panel dialogLayer)
+    private static readonly string[] AccentPresets = ["#6D8DFF", "#9B6DFF", "#FF6DB0", "#FF6B6B", "#FF9F43", "#FECA57", "#2ED573", "#1ABC9C", "#48DBFB"];
+    private static readonly string[] BackgroundPresets = ["#0B1020", "#000000", "#121212", "#1A1025", "#0F1A14", "#1E1E2E", "#F5F5F7", "#FFFFFF"];
+    private static readonly string[] PanelPresets = ["#121A2B", "#1C1C1E", "#222831", "#2A1F3D", "#16251D", "#F0F0F5", "#FFFFFF"];
+
+    /// <param name="preview">Shows the appearance while it is edited (settings copy, newly chosen wallpaper or null).</param>
+    internal SettingsView(AppSettings settings, string? networkId, Panel dialogLayer, Action<AppSettings, Bitmap?> preview)
     {
         _dialogLayer = dialogLayer;
+        _original = settings;
+        _preview = preview;
         InitializeComponent();
+        WallpaperDimSlider.Value = settings.WallpaperDim;
+        PanelOpacitySlider.Value = settings.PanelOpacity;
+        WallpaperDimSlider.ValueChanged += (_, _) => { UpdateSliderLabels(); Preview(); };
+        PanelOpacitySlider.ValueChanged += (_, _) => { UpdateSliderLabels(); Preview(); };
+        if (settings.WallpaperPath is { } wallpaper && File.Exists(wallpaper))
+            WallpaperPreview.Source = LoadBitmap(wallpaper);
         SelectByTag(LanguageBox, Localization.Normalize(settings.Language));
         SelectByTag(ThemeBox, ThemeManager.Normalize(settings.Theme));
         NicknameBox.Text = settings.Nickname;
@@ -30,6 +51,7 @@ public partial class SettingsView : UserControl
         UpdateAvatarPreview();
         UpdateServerFields();
         ApplyLocalization();
+        BuildColorChoices(settings.AccentColor, settings.BackgroundColor, settings.PanelColor);
     }
 
     /// <summary>True when the user saved, false when cancelled.</summary>
@@ -48,6 +70,146 @@ public partial class SettingsView : UserControl
         settings.UseInviteCodes = UseInviteCodesCheckBox.IsChecked == true;
         settings.TrustNewRoomMembers = TrustRoomMembersCheckBox.IsChecked == true;
         settings.AvatarPngBase64 = _avatarPngBase64;
+        ApplyAppearanceTo(settings);
+        SaveWallpaperFile(settings);
+    }
+
+    // ----- Appearance --------------------------------------------------------------------------------
+
+    private void ApplyAppearanceTo(AppSettings settings)
+    {
+        settings.AccentColor = _accentChoice?.Value;
+        settings.BackgroundColor = _backgroundChoice?.Value;
+        settings.PanelColor = _panelChoice?.Value;
+        settings.WallpaperDim = (int)Math.Round(WallpaperDimSlider.Value);
+        settings.PanelOpacity = (int)Math.Round(PanelOpacitySlider.Value);
+    }
+
+    /// <summary>Writes a newly chosen wallpaper beside the settings, or deletes a removed one.</summary>
+    private void SaveWallpaperFile(AppSettings settings)
+    {
+        try
+        {
+            if (_newWallpaper is not null)
+            {
+                Directory.CreateDirectory(AppSettings.SettingsDirectory);
+                // A new name each time, so an image cached from the previous file is never shown.
+                string name = $"wallpaper-{DateTime.UtcNow:yyyyMMddHHmmss}.png";
+                using (FileStream file = File.Create(Path.Combine(AppSettings.SettingsDirectory, name)))
+                    _newWallpaper.Save(file, new PngBitmapEncoderOptions());
+                DeleteWallpaper(settings.WallpaperPath);
+                settings.WallpaperFile = name;
+            }
+            else if (_wallpaperRemoved)
+            {
+                DeleteWallpaper(settings.WallpaperPath);
+                settings.WallpaperFile = null;
+            }
+        }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+        {
+            // The rest of the settings are still saved; the old wallpaper stays.
+        }
+    }
+
+    private static void DeleteWallpaper(string? path)
+    {
+        if (path is not null && File.Exists(path))
+            File.Delete(path);
+    }
+
+    private void Preview()
+    {
+        if (!IsInitialized)
+            return;
+        AppSettings preview = _original.Clone();
+        preview.Theme = SelectedTheme;
+        ApplyAppearanceTo(preview);
+        if (_wallpaperRemoved)
+            preview.WallpaperFile = null;
+        _preview(preview, _newWallpaper);
+    }
+
+    private void BuildColorChoices(string? accent, string? background, string? panel)
+    {
+        ColorChoicesPanel.Children.Clear();
+        _accentChoice = new ColorChoice(L("AccentColor"), AccentPresets, accent, L("ThemeColor"));
+        _backgroundChoice = new ColorChoice(L("BackgroundColor"), BackgroundPresets, background, L("ThemeColor"));
+        _panelChoice = new ColorChoice(L("PanelColor"), PanelPresets, panel, L("ThemeColor"));
+        foreach (ColorChoice choice in new[] { _accentChoice, _backgroundChoice, _panelChoice })
+        {
+            choice.ValueChanged += Preview;
+            ColorChoicesPanel.Children.Add(choice);
+        }
+    }
+
+    private void UpdateSliderLabels()
+    {
+        WallpaperDimLabel.Text = string.Format(CultureInfo.CurrentCulture, L("WallpaperDim"), (int)Math.Round(WallpaperDimSlider.Value));
+        PanelOpacityLabel.Text = string.Format(CultureInfo.CurrentCulture, L("PanelOpacity"), (int)Math.Round(PanelOpacitySlider.Value));
+    }
+
+    private async void ChooseWallpaperButton_Click(object? sender, RoutedEventArgs e)
+    {
+        if (TopLevel.GetTopLevel(this)?.StorageProvider is not { } storage)
+            return;
+        IReadOnlyList<IStorageFile> files = await storage.OpenFilePickerAsync(new FilePickerOpenOptions
+        {
+            Title = L("ChooseWallpaperTitle"),
+            AllowMultiple = false,
+            FileTypeFilter = [new FilePickerFileType("Images") { Patterns = ["*.png", "*.jpg", "*.jpeg", "*.webp"], MimeTypes = ["image/*"] }]
+        });
+        if (files.Count == 0)
+            return;
+        try
+        {
+            await using Stream input = await files[0].OpenReadAsync();
+            using var original = new Bitmap(input);
+            // Keep it at screen size: a phone photo can be 50 megapixels.
+            const double longestSide = 2400;
+            double scale = Math.Min(1, longestSide / Math.Max(original.PixelSize.Width, original.PixelSize.Height));
+            _newWallpaper?.Dispose();
+            _newWallpaper = original.CreateScaledBitmap(new PixelSize(
+                Math.Max(1, (int)(original.PixelSize.Width * scale)), Math.Max(1, (int)(original.PixelSize.Height * scale))));
+            _wallpaperRemoved = false;
+            WallpaperPreview.Source = _newWallpaper;
+            Preview();
+        }
+        catch (Exception exception) when (exception is IOException or InvalidOperationException or ArgumentException or NotSupportedException)
+        {
+            await MessageOverlay.ShowAsync(_dialogLayer, "Astro LAN", exception.Message);
+        }
+    }
+
+    private void RemoveWallpaperButton_Click(object? sender, RoutedEventArgs e)
+    {
+        _newWallpaper?.Dispose();
+        _newWallpaper = null;
+        _wallpaperRemoved = true;
+        WallpaperPreview.Source = null;
+        Preview();
+    }
+
+    private void ResetAppearanceButton_Click(object? sender, RoutedEventArgs e)
+    {
+        _accentChoice?.Reset();
+        _backgroundChoice?.Reset();
+        _panelChoice?.Reset();
+        WallpaperDimSlider.Value = 35;
+        PanelOpacitySlider.Value = 85;
+        Preview();
+    }
+
+    private static Bitmap? LoadBitmap(string path)
+    {
+        try
+        {
+            return new Bitmap(path);
+        }
+        catch (Exception exception) when (exception is IOException or ArgumentException or NotSupportedException or InvalidOperationException)
+        {
+            return null;
+        }
     }
 
     private void ApplyLocalization()
@@ -73,20 +235,24 @@ public partial class SettingsView : UserControl
         NetworkIdBox.PlaceholderText = L("JoinOrCreateHint");
         CancelButton.Content = L("Cancel");
         SaveButton.Content = L("Save");
+        AppearanceTitle.Text = L("Appearance");
+        WallpaperLabel.Text = L("Wallpaper");
+        ChooseWallpaperButton.Content = L("ChooseImage");
+        RemoveWallpaperButton.Content = L("RemoveWallpaper");
+        ResetAppearanceButton.Content = L("ResetAppearance");
+        UpdateSliderLabels();
     }
 
     private void LanguageBox_SelectionChanged(object? sender, SelectionChangedEventArgs e)
     {
-        if (IsInitialized)
-            ApplyLocalization();
+        if (!IsInitialized)
+            return;
+        ApplyLocalization();
+        BuildColorChoices(_accentChoice?.Value, _backgroundChoice?.Value, _panelChoice?.Value);
     }
 
-    // Live preview; MainView re-applies the saved theme if the dialog is cancelled.
-    private void ThemeBox_SelectionChanged(object? sender, SelectionChangedEventArgs e)
-    {
-        if (IsInitialized)
-            ThemeManager.Apply(SelectedTheme);
-    }
+    // Live preview; MainView re-applies the saved appearance if the dialog is cancelled.
+    private void ThemeBox_SelectionChanged(object? sender, SelectionChangedEventArgs e) => Preview();
 
     private void UseInviteCodesCheckBox_Changed(object? sender, RoutedEventArgs e) => UpdateServerFields();
 

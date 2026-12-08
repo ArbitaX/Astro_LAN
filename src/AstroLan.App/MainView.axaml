@@ -4,6 +4,9 @@
              x:Class="AstroLan.App.MainView"
              Background="{DynamicResource WindowBackground}">
   <Panel>
+    <!-- The user's wallpaper (Settings → Appearance), darkened so the text stays readable. -->
+    <Image x:Name="WallpaperImage" Stretch="UniformToFill" IsVisible="False" />
+    <Border x:Name="WallpaperShade" Background="Black" IsVisible="False" />
     <!-- Wide screens: two columns. Phones (narrow): one column, the whole page scrolls (see UpdateLayoutMode). -->
     <Grid x:Name="RootGrid" RowDefinitions="Auto,*,Auto" Margin="26,18,26,16">
         <!-- Header -->

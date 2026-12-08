@@ -48,6 +48,7 @@ public partial class MainView : UserControl, IAppHost
     private readonly Dictionary<ulong, (int Milliseconds, long ReceivedAt)> _pings = new();
     private readonly DispatcherTimer _pingRefresh = new() { Interval = TimeSpan.FromSeconds(2) };
     private bool? _narrowLayout;
+    private (string Path, Bitmap Image)? _wallpaper;
 
     private sealed record DirectLaunch(string? NetworkId, string? Invite);
     private sealed record RoomCredentialRequest(string Login, string Password);
@@ -58,7 +59,9 @@ public partial class MainView : UserControl, IAppHost
         [property: JsonPropertyName("tag_name")] string TagName,
         [property: JsonPropertyName("assets")] List<GithubAsset>? Assets);
 
-    private sealed record GithubAsset([property: JsonPropertyName("name")] string Name);
+    private sealed record GithubAsset(
+        [property: JsonPropertyName("name")] string Name,
+        [property: JsonPropertyName("browser_download_url")] string? DownloadUrl);
 
     internal MainView(AppSettings settings, IAppPlatform platform)
     {
@@ -66,6 +69,7 @@ public partial class MainView : UserControl, IAppHost
         _platform = platform;
         _daemon = platform.CreateDaemonSession();
         InitializeComponent();
+        ApplyAppearance(settings);
         ParticipantList.ItemsSource = _participants;
         ChatMessagesList.ItemsSource = _chatMessages;
 
@@ -112,6 +116,39 @@ public partial class MainView : UserControl, IAppHost
 
     public bool IsNetworkRunning => _daemon.IsRunning;
     public Task StopNetworkAsync() => _daemon.StopAsync();
+
+    // ----- Appearance: theme, own colours, wallpaper ------------------------------------------------
+
+    /// <summary>Shows these appearance settings; <paramref name="previewWallpaper"/> is an image chosen but not saved yet.</summary>
+    private void ApplyAppearance(AppSettings settings, Bitmap? previewWallpaper = null)
+    {
+        Bitmap? image = previewWallpaper ?? LoadWallpaper(settings.WallpaperPath);
+        ThemeManager.Apply(settings, hasWallpaper: image is not null);
+        WallpaperImage.Source = image;
+        WallpaperImage.IsVisible = WallpaperShade.IsVisible = image is not null;
+        WallpaperShade.Opacity = settings.WallpaperDim / 100.0;
+        // Brushes picked in code (not bound to resources) follow the new colours.
+        UpdatePowerButton();
+        SetStatus(StatusText.Text ?? L("Offline"));
+    }
+
+    private Bitmap? LoadWallpaper(string? path)
+    {
+        if (path is null || !File.Exists(path))
+            return null;
+        if (_wallpaper is { } cached && cached.Path == path)
+            return cached.Image;
+        try
+        {
+            var image = new Bitmap(path);
+            _wallpaper = (path, image);
+            return image;
+        }
+        catch (Exception exception) when (exception is IOException or ArgumentException or NotSupportedException or InvalidOperationException)
+        {
+            return null;
+        }
+    }
 
     // ----- Layout: two columns on wide screens, one scrolling column on phones -----------------------
 
@@ -195,11 +232,11 @@ public partial class MainView : UserControl, IAppHost
         if (_daemon.IsRunning)
             return;
         string previousServer = _settings.SignalingAddress;
-        var view = new SettingsView(_settings, _roomGrant?.NetworkId, DialogLayer);
+        var view = new SettingsView(_settings, _roomGrant?.NetworkId, DialogLayer, ApplyAppearance);
         bool saved = await MessageOverlay.ShowContentAsync(DialogLayer, view, view.Completion);
         if (!saved)
         {
-            ThemeManager.Apply(_settings.Theme); // Undo the live preview.
+            ApplyAppearance(_settings); // Undo the live preview.
             return;
         }
 
@@ -209,7 +246,7 @@ public partial class MainView : UserControl, IAppHost
         {
             await ShowMessageAsync("Astro LAN", exception.Message);
         }
-        ThemeManager.Apply(_settings.Theme);
+        ApplyAppearance(_settings);
         if (!string.Equals(previousServer, _settings.SignalingAddress, StringComparison.OrdinalIgnoreCase))
         {
             _roomGrant = null;
@@ -714,8 +751,15 @@ public partial class MainView : UserControl, IAppHost
                 await ShowMessageAsync(L("UpdateTitle"), string.Format(CultureInfo.CurrentCulture, L("UpdateUpToDate"), currentText));
                 return;
             }
-            if (await AskAsync(L("UpdateTitle"),
-                    string.Format(CultureInfo.CurrentCulture, L("UpdateAvailableLinux"), latest, currentText), L("Yes"), L("No")))
+            string question = _platform.CanInstallUpdates ? "UpdateAvailableInstall" : "UpdateAvailableLinux";
+            if (!await AskAsync(L("UpdateTitle"), string.Format(CultureInfo.CurrentCulture, L(question), latest, currentText), L("Yes"), L("No")))
+                return;
+            UpdateAsset[] assets = release.Assets!
+                .Where(static asset => !string.IsNullOrEmpty(asset.DownloadUrl))
+                .Select(static asset => new UpdateAsset(asset.Name, asset.DownloadUrl!))
+                .ToArray();
+            CheckUpdatesButton.Content = L("UpdateDownloadingShort");
+            if (!_platform.CanInstallUpdates || !await _platform.InstallUpdateAsync(this, assets, latest))
                 _platform.OpenUrl(ReleasesPage);
         }
         catch (Exception exception) when (exception is HttpRequestException or OperationCanceledException or System.Text.Json.JsonException

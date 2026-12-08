@@ -50,6 +50,7 @@ internal static class ThemeManager
         Dictionary<string, string> palette = theme == Light ? LightPalette : DarkPalette;
         foreach ((string key, string value) in palette)
             app.Resources[key] = new SolidColorBrush(Color.Parse(value));
+        app.Resources["DialogBackground"] = app.Resources["PanelBackground"];
 
         // Feed the palette into Fluent's own keys so stock controls (text boxes, combo boxes, check boxes) match.
         Color accent = Color.Parse(palette["Accent"]);
@@ -86,4 +87,56 @@ internal static class ThemeManager
         app.Resources["ExpanderChevronForeground"] = app.Resources["AccentSoftText"];
         Current = theme;
     }
+
+    /// <summary>The theme with the user's own colours and wallpaper settings on top.</summary>
+    /// <param name="hasWallpaper">Whether a wallpaper is shown; by default, whether the saved one exists.</param>
+    public static void Apply(AppSettings settings, bool? hasWallpaper = null)
+    {
+        Apply(settings.Theme);
+        Application app = Application.Current!;
+        bool light = Current == Light;
+
+        if (ParseColor(settings.BackgroundColor) is { } background)
+            Set(app, "WindowBackground", background);
+        if (ParseColor(settings.PanelColor) is { } panel)
+            Set(app, "PanelBackground", panel);
+        if (ParseColor(settings.AccentColor) is { } accent)
+        {
+            Color window = BrushColor(app, "WindowBackground");
+            Set(app, "Accent", accent);
+            Set(app, "AccentHover", Mix(accent, Colors.White, 0.15));
+            Set(app, "AccentText", Luminance(accent) > 0.6 ? Color.Parse("#151C2E") : Colors.White);
+            Set(app, "AccentSoftText", light ? Mix(accent, Colors.Black, 0.3) : Mix(accent, Colors.White, 0.45));
+            Set(app, "OwnBubbleBackground", Mix(window, accent, light ? 0.18 : 0.35));
+            Set(app, "AvatarBackground", Mix(window, accent, light ? 0.2 : 0.35));
+            Set(app, "ItemHighlight", Mix(window, accent, 0.3));
+            app.Resources["SystemAccentColor"] = accent;
+            app.Resources["SystemAccentColorLight1"] = accent;
+            app.Resources["SystemAccentColorDark1"] = accent;
+            app.Resources["TextControlBorderBrushFocused"] = app.Resources["Accent"];
+        }
+        // Dialogs and drop-downs stay opaque; only the cards let the wallpaper show through.
+        app.Resources["DialogBackground"] = app.Resources["PanelBackground"];
+        app.Resources["ComboBoxDropDownBackground"] = app.Resources["PanelBackground"];
+        if (hasWallpaper ?? (settings.WallpaperPath is { } wallpaper && File.Exists(wallpaper)))
+        {
+            Color card = BrushColor(app, "PanelBackground");
+            Set(app, "PanelBackground", new Color((byte)Math.Round(255 * settings.PanelOpacity / 100.0), card.R, card.G, card.B));
+        }
+    }
+
+    public static Color? ParseColor(string? value) =>
+        AppSettings.IsValidColor(value) && Color.TryParse(value, out Color color) ? color : null;
+
+    private static void Set(Application app, string key, Color color) => app.Resources[key] = new SolidColorBrush(color);
+
+    private static Color BrushColor(Application app, string key) =>
+        app.Resources[key] is SolidColorBrush brush ? brush.Color : Colors.Black;
+
+    private static Color Mix(Color from, Color to, double amount) => Color.FromRgb(
+        (byte)Math.Round(from.R + (to.R - from.R) * amount),
+        (byte)Math.Round(from.G + (to.G - from.G) * amount),
+        (byte)Math.Round(from.B + (to.B - from.B) * amount));
+
+    private static double Luminance(Color color) => (0.2126 * color.R + 0.7152 * color.G + 0.0722 * color.B) / 255;
 }

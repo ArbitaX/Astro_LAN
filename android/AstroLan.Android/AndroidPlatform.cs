@@ -31,6 +31,11 @@ internal sealed class AndroidPlatform(Context context) : IAppPlatform
         context.StartActivity(intent);
     }
 
+    public bool CanInstallUpdates => true;
+
+    public Task<bool> InstallUpdateAsync(IAppHost host, IReadOnlyList<UpdateAsset> assets, Version version) =>
+        AndroidUpdater.InstallAsync(context, host, assets, version);
+
     public Task<bool> PrepareVirtualNetworkAsync(IAppHost host) =>
         MainActivity.Current?.RequestVpnConsentAsync() ?? Task.FromResult(false);
 

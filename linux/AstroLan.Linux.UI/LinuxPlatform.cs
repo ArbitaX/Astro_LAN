@@ -22,6 +22,10 @@ internal sealed class LinuxPlatform : IAppPlatform
 
     public void OpenUrl(string url) => Process.Start(new ProcessStartInfo("xdg-open", url) { UseShellExecute = false });
 
+    // apt (.deb) or install.sh (tarball) installs updates; the app opens the release page.
+    public bool CanInstallUpdates => false;
+    public Task<bool> InstallUpdateAsync(IAppHost host, IReadOnlyList<UpdateAsset> assets, Version version) => Task.FromResult(false);
+
     public Task<bool> PrepareVirtualNetworkAsync(IAppHost host) => Task.FromResult(true);
 
     public bool IsTunPermissionError(string line) => line.Contains("CAP_NET_ADMIN is required", StringComparison.Ordinal);

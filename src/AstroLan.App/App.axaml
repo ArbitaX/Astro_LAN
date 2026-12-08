@@ -117,6 +117,7 @@
 
         <!-- Dialogs drawn over the main view -->
         <Style Selector="Border.dialog">
+            <Setter Property="Background" Value="{DynamicResource DialogBackground}" />
             <Setter Property="BorderBrush" Value="{DynamicResource PopupBorder}" />
             <Setter Property="BorderThickness" Value="1" />
             <Setter Property="Padding" Value="22" />

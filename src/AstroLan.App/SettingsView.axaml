@@ -24,6 +24,27 @@
                     <ComboBoxItem Tag="light">Light</ComboBoxItem>
                 </ComboBox>
 
+                <!-- Appearance: wallpaper and own colours -->
+                <TextBlock x:Name="AppearanceTitle" FontSize="15" FontWeight="SemiBold" Margin="0,14,0,0" />
+                <TextBlock x:Name="WallpaperLabel" Classes="muted" Margin="0,4,0,0" />
+                <Grid ColumnDefinitions="Auto,12,*">
+                    <Border Width="112" Height="64" CornerRadius="8" ClipToBounds="True" Background="{DynamicResource InputBackground}"
+                            BorderBrush="{DynamicResource SubtleBorder}" BorderThickness="1">
+                        <Image x:Name="WallpaperPreview" Stretch="UniformToFill" />
+                    </Border>
+                    <WrapPanel Grid.Column="2" Orientation="Horizontal" ItemSpacing="8" LineSpacing="6" VerticalAlignment="Center">
+                        <Button x:Name="ChooseWallpaperButton" Classes="accent" Click="ChooseWallpaperButton_Click" />
+                        <Button x:Name="RemoveWallpaperButton" Classes="secondary" Click="RemoveWallpaperButton_Click" />
+                    </WrapPanel>
+                </Grid>
+                <TextBlock x:Name="WallpaperDimLabel" Classes="muted" Margin="0,6,0,0" />
+                <Slider x:Name="WallpaperDimSlider" Minimum="0" Maximum="80" TickFrequency="5" IsSnapToTickEnabled="True" />
+                <TextBlock x:Name="PanelOpacityLabel" Classes="muted" />
+                <Slider x:Name="PanelOpacitySlider" Minimum="40" Maximum="100" TickFrequency="5" IsSnapToTickEnabled="True" />
+                <StackPanel x:Name="ColorChoicesPanel" />
+                <Button x:Name="ResetAppearanceButton" Classes="secondary" HorizontalAlignment="Left" Margin="0,8,0,0"
+                        Click="ResetAppearanceButton_Click" />
+
                 <TextBlock x:Name="NicknameLabel" Classes="muted" Margin="0,8,0,0" />
                 <TextBox x:Name="NicknameBox" MaxLength="24" />
 
